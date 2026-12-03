@@ -137,11 +137,11 @@ backend/app  ->  explainability  ->  risk_engine  ->  normalizer
   them reads `os.environ` or imports `pydantic_settings`.
 - Consequences: the risk model is testable without a server or a database; the
   scanners can be replaced without touching the risk engine.
-- The dashboard calls the risk engine and storage directly rather than over HTTP,
-  so "deployable independently" is delivered for the API (`POST /scan` runs with
-  no Streamlit involved) but not yet consumed by the dashboard. That is
-  deliberate: engine-binding is what lets the demo run with no server, no
-  database and no Docker.
+- The dashboard is an HTTP client of the API (Sprint 5) and imports none of the
+  domain packages, so the two are deployable independently.
+- The CI pipeline (Sprint 6) reaches the same `POST /risk/evaluate` endpoint
+  through `backend/app/cli.py`, and gates deployment on the decision it returns
+  ([`docs/ci-cd.md`](docs/ci-cd.md)).
 
 Two further separations are deliberate, and both are specified explicitly:
 
@@ -200,22 +200,31 @@ Three properties are deliberate and tested (`tests/test_scan_endpoint.py`):
 - **One failing tool never fails the scan.** Each tool reports its own status. A
   missing binary, a non-zero exit or a malformed report is recorded against that
   tool and the others still contribute. A deployment row is always created, so a
-  scan that found nothing is still a fact worth storing.
+  scan that found nothing is still a fact worth storing. **Failing soft is not
+  failing open:** if no selected scanner completed (or none was selected) the
+  decision is never `SAFE` — `BLOCK` by default — and partial coverage raises the
+  decision to at least `WARNING`. See [`docs/api.md`](docs/api.md), *Scanner
+  coverage*.
 - **The breakdown is stored, not just the score.** Every contribution goes into
   `risk_factors` as a *raw risk value*, not a share of the total. A share is
   derivable by dividing by `total_raw`; raw risk is not recoverable from a share,
   so it is the one worth keeping — that is what makes a past explanation
   reproducible after the settings change.
+- **The whole assessment is stored, atomically (Sprint 3).** The deployment row
+  also keeps both decisions, `base_score`, `total_raw`, the full context, the
+  risk settings snapshot and scanner coverage; each finding keeps its stable id.
+  `StorageService.load_assessment(id)` rebuilds the explanation from the database
+  alone, and the tests assert it equals the live one. The deployment, findings
+  and risk factors are written in one transaction, so a failed write leaves no
+  partial deployment.
 - **The request cannot smuggle fixtures past a caller asking for a real scan.** A
   fixture path supplied for a scanner that was not selected is a 422, not a
   silently recorded result.
 
-The dashboard still reads the engine directly rather than calling the API. That
-is a deliberate shortcut: it keeps the demo working with no server, no database
-and no Docker. It also means the dashboard and the API are two callers of one
-scoring function, and `test_the_api_matches_the_dashboard_for_the_same_findings`
-asserts they agree to the decimal — otherwise the number on screen would depend
-on which view was open.
+Since Sprint 5 the dashboard calls the API instead of the engine, so there is
+one caller of the scoring function and the number on screen cannot depend on
+which view is open. `test_the_api_matches_the_dashboard_for_the_same_findings`
+still asserts the dashboard's result equals `POST /scan`'s to the decimal.
 
 ## 6. Technology stack
 
@@ -244,6 +253,7 @@ XPRisk-Explainable-Context-Aware-Risk-Assessment-Framework/
 ├── backend/
 │   ├── app/
 │   │   ├── main.py               FastAPI application factory
+│   │   ├── cli.py                CLI: evaluate reports, CI scan records, deployment gate
 │   │   ├── config.py             Typed settings (pydantic-settings)
 │   │   ├── api/                  HTTP routers
 │   │   │   └── scan.py           POST /scan
@@ -256,7 +266,10 @@ XPRisk-Explainable-Context-Aware-Risk-Assessment-Framework/
 │   │   │   └── storage_service.py
 │   │   └── database/
 │   │       ├── database.py       Engine, session factory
-│   │       └── init_db.py        Idempotent schema creation
+│   │       ├── migrations.py     Runs Alembic; adopts pre-Alembic databases
+│   │       └── init_db.py        Create / upgrade the schema (Alembic)
+│   ├── alembic.ini               Alembic configuration (no URL; uses DATABASE_URL)
+│   ├── alembic/versions/         Schema revisions 0001, 0002
 ├── scanners/                     Thin adapters, one per security tool
 │   ├── base.py                   ScannerResult, ScannerStatus, safe runner
 │   ├── scanner_service.py        Fan-out collector
@@ -278,12 +291,18 @@ XPRisk-Explainable-Context-Aware-Risk-Assessment-Framework/
 │   ├── contributors.py           Rank real contributions
 │   ├── explanation.py            Structured explanation payload
 │   └── recommendation.py         Actionable remediation
-├── dashboard/
-│   ├── app.py                    Streamlit entry point
-│   ├── service.py                Facade over storage + engine
-│   ├── transforms.py             Pure data reshaping
+├── dashboard/                    API client only - imports no engine/storage code
+│   ├── app.py                    Streamlit entry point and navigation
+│   ├── api_client.py             httpx client for the nine API endpoints
+│   ├── views/                    Overview, history, findings, risk, explainability, assessment
+│   ├── components/               Theme, badges, banners, Plotly charts
+│   ├── state.py                  Shared selection, mirrored in the URL
+│   ├── service.py                POST /risk/evaluate bodies, REAL/FIXTURE labelling
+│   ├── transforms.py             Pure formatting of API responses
 │   └── requirements.txt
-├── tools/                        Regeneration scripts for real scanner output
+├── tools/                        Helper scripts
+│   ├── ci/scan.sh                Runs one scanner in CI and records its status
+│   ├── wait_for_api.py           Waits for the API's /health (demo.cmd)
 │   ├── regenerate_fixtures.py    Checkov fixtures from a real run
 │   └── regenerate_trivy_fixtures.py
 ├── run_integration_scenarios.py  Prints actual outcomes for the six scenarios
@@ -309,7 +328,7 @@ XPRisk-Explainable-Context-Aware-Risk-Assessment-Framework/
 ├── docs/
 │   └── risk-model.md             Risk-scoring methodology + rationale
 ├── docker/                       Docker assets for XPRisk itself
-├── .github/workflows/xprisk.yml  CI/CD reference (inert, see Step 15)
+├── .github/workflows/xprisk.yml  CI/CD pipeline and deployment gate (docs/ci-cd.md)
 ├── conftest.py                   Puts repo root on sys.path for pytest
 ├── pyproject.toml                pytest / coverage configuration
 ├── requirements.txt              Everything
@@ -434,6 +453,10 @@ SQLite is supported as a zero-setup fallback.
 python -m backend.app.database.init_db
 ```
 
+`init_db` runs the Alembic migrations in `backend/alembic/versions`. The
+application never creates or alters tables on its own, so run it once after
+cloning and again after pulling a change that adds a migration.
+
 **Option B - PostgreSQL (recommended, matches the target architecture)**
 
 ```powershell
@@ -451,7 +474,35 @@ docker run -d --name xprisk-postgres `
 python -m backend.app.database.init_db
 ```
 
-Schema creation is idempotent, so re-running it is safe.
+A plain `postgresql://` URL works too; XPRisk pins it to psycopg2, because
+SQLAlchemy 2.1 would otherwise default to psycopg 3, which is not installed.
+
+**Migrations (Alembic)**
+
+The schema is owned by the revisions in `backend/alembic/versions`, not by
+`create_all`. Both commands below are idempotent and target `DATABASE_URL`:
+
+```powershell
+python -m backend.app.database.init_db                  # create or upgrade to the latest revision
+python -m alembic -c backend/alembic.ini current        # show the applied revision
+python -m alembic -c backend/alembic.ini history        # list revisions
+python -m alembic -c backend/alembic.ini -x url=postgresql://... upgrade head   # one-off target
+```
+
+| Revision | Adds |
+|---|---|
+| `0001` | `deployments`, `findings`, `risk_factors` exactly as the pre-Alembic `create_all` built them |
+| `0002` | Complete assessment records: both decisions, all scores, full context, settings snapshot, scanner coverage/statuses/errors, stable finding ids, contribution order |
+
+**Upgrading an existing database.** A database created before Alembic (for
+example an existing `xprisk_dev.db`) has the tables but no `alembic_version`.
+`init_db` recognises its columns, stamps it at `0001` and upgrades it in place:
+no row is copied, rewritten or deleted. Rows stored before `0002` keep their
+score and decision but were never given their context, settings or coverage, so
+they are marked `record_version = NULL` and cannot be rebuilt into a full
+explanation; the storage layer refuses rather than inventing those inputs. Back
+the file up first if it matters to you. If the existing tables match no known
+revision, `init_db` stops with an error instead of guessing.
 
 ## 12. Running the backend
 
@@ -475,61 +526,88 @@ Then open:
 ## 13. Running the dashboard
 
 One command runs the whole demonstration — pre-flight, test suite, controlled
-scenarios, then the dashboard:
+scenarios, then the API and the dashboard:
 
 ```powershell
 .\demo.cmd              # full demo
-.\demo.cmd check        # everything except the dashboard
+.\demo.cmd check        # everything except the API and dashboard
 ```
 
 It needs no PostgreSQL, no Docker and no installed security tool. The dashboard
-reads the risk engine and SQLite directly, so **the backend does not need to be
-running** for the demo; start it separately only if you want to show `/health`.
+is an HTTP client of the API (Sprint 5), so `demo.cmd` migrates the SQLite
+database, starts the API on port 8000 and waits for `/health` before starting
+Streamlit.
 
-Or run the dashboard on its own:
+Or run the pieces yourself:
 
 ```powershell
-.\.venv\Scripts\streamlit.exe run dashboard/app.py
+.\.venv\Scripts\python.exe -m backend.app.database.init_db
+.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --port 8000
+.\.venv\Scripts\streamlit.exe run dashboard/app.py      # in a second terminal
 ```
 
-Open <http://127.0.0.1:8501>.
+Open <http://127.0.0.1:8501>. `XPRISK_API_URL` points the dashboard at another
+API (default `http://127.0.0.1:8000`; `XPRISK_API_TIMEOUT` sets the request
+timeout in seconds). The API is unauthenticated: keep both on localhost or a
+trusted network. `.streamlit/config.toml` binds Streamlit to `127.0.0.1` and sets
+the theme, whose blue accent keeps red, amber and green reserved for BLOCK,
+WARNING and SAFE.
+
+### Views
+
+| View | Reads | Shows |
+|---|---|---|
+| Overview | `GET /deployments`, `GET /trends`, `GET /health` | Total assessments, SAFE/WARNING/BLOCK counts, latest score, risk trend with threshold bands, scanner coverage and the scanners that failed most |
+| Deployment History | `GET /deployments`, `GET /trends` | Filters by environment, decision, branch and date; score history; select an assessment to see its provenance, findings and explanation |
+| Findings Explorer | `GET /deployments/{id}/findings` | Server-side filters (scanner, severity, category) and pagination; finding ids, rule/CVE, target, description, scanner-supplied remediation and reference links, REAL/FIXTURE origin |
+| Risk Analysis | `GET /risk/{id}` | Score, score band and final decision, base score, context uplift (and whether the cap bound), thresholds, coverage, ranked contributions |
+| Explainability | `GET /explanation/{id}` | The stored headline, reasons for the decision, recommended action, coverage actions, findings to fix, summary and derivation steps — rebuilt by the API, never by the dashboard |
+| New Assessment | `POST /risk/evaluate` | Submit a recorded preset (always FIXTURE) or upload scanner JSON (REAL or FIXTURE must be chosen); shows score, decision, coverage and explanation |
+
+The selected view and deployment are in the URL (`?view=risk&deployment=7`), so
+any screen can be bookmarked.
+
+**REAL vs FIXTURE.** Presets replay `fixtures/` and are always sent as FIXTURE;
+the form offers no way to change that. Uploaded reports have no default origin,
+and a report identical to a repository fixture is refused as REAL (an empty
+report, which is what a clean Gitleaks run prints, is exempt). Every result and
+every stored assessment carries a banner computed from the API's own
+`data_origins`: *FIXTURE DATA - not a live scan*, *REAL scanner output* (saying
+whether it was declared by the submitter or produced by a live run), or *MIXED*.
 
 ### Suggested demo order
 
-1. Sidebar → *Fixture scenario* = **Secrets only**. Development / internal →
-   **Run assessment** → 36.9 WARNING.
-2. Change only the context to production / internet-facing, re-run → **51.4
+1. **New Assessment** → preset **Secrets only**, development / internal →
+   **Run assessment** → 36.9 WARNING, labelled FIXTURE.
+2. Change only the context to production / internet-facing, run again → **51.4
    WARNING**. Same two findings, different score. That single comparison is the
    contribution the project claims.
-3. Scroll to **Explanation** — the five derivation steps, each contributor's
-   share of the total, and the context cap binding at 1.6.
-4. **Deployment context** and **Context factors** — show the cap explicitly.
-5. Only then switch to a full-scan preset. Both of those saturate at 100.0 /
-   BLOCK; the dashboard warns about it. Say so out loud rather than letting the
+3. **Explainability** — the derivation steps, each contributor's share of the
+   total, and the context cap binding at 1.6.
+4. **Risk Analysis** — the context table shows the cap explicitly; the two
+   decisions show when coverage, not the score, set the outcome.
+5. **Deployment History** and **Overview** — both runs are stored; the trend
+   shows them against the SAFE/WARNING/BLOCK bands.
+6. Only then submit a full-scan preset. Both large presets saturate at 100.0 /
+   BLOCK; Risk Analysis warns about it. Say so out loud rather than letting the
    panel discover it.
 
-Steps 1-4 are the ones worth the time. Step 5 is there because the question will
-be asked anyway, and the honest answer is stronger than a hidden number.
-
-**Current state, stated plainly.** The dashboard has two sidebar views —
-*Assessment* and *Deployment history*. It does not read the backend over HTTP; it
-calls `StorageService` and the risk engine directly. There is no `api_client.py`,
-and `components/` and `pages/` are placeholders. `POST /scan` now exists, so the
-HTTP path is available to it, but using it would make the demo depend on a running
-server — so the dashboard was deliberately left engine-bound. See §18, gap 4.
-
-*Deployment history* was permanently empty until `scan_service` landed (§5.1).
-Run `POST /scan` once (§17) and refresh the view: the deployment, its findings and
-every contribution are there.
-
-No dashboard value is hardcoded either way: every score, decision and
-explanation is rendered from what the engine produced for the findings on screen.
-The three selectable scenarios are replayed from `fixtures/`, which is real
-scanner output for Gitleaks, Trivy and Checkov (see §18). Each scenario states
-its own provenance on screen, and a saturated result is called out rather than
-presented as a precise score.
+No dashboard value is computed by the dashboard: every score, decision and
+explanation is what the API returned, and the explanation of a stored assessment
+is reconstructed by the API from stored values without rescoring.
 
 ## 14. Running the scanners
+
+> **In CI** the scanners are run by `.github/workflows/xprisk.yml` (Sprint 6):
+> pinned, checksum-verified versions, each under a time limit, and each result
+> recorded even when the scanner fails. The CLI then evaluates the reports and
+> the gate enforces the decision. Exit codes: 0 SAFE, 10 WARNING, 20 BLOCK,
+> 3 operational error. See [`docs/ci-cd.md`](docs/ci-cd.md), including the
+> repository settings the owner must configure for WARNING approval.
+>
+> ```bash
+> python -m backend.app.cli evaluate --report gitleaks=gitleaks.json --report trivy=trivy.json >   --data-origin REAL --environment production --exposure internet-facing --output xprisk-assessment.json
+> ```
 
 XPRisk drives the scanners itself. You do not need to run them by hand.
 
@@ -635,10 +713,9 @@ per-scanner Docker invocations that already work.
 
 ## 17. Example workflow
 
-**One endpoint exists: `POST /scan`.** `GET /risk/{id}`,
-`GET /explanation/{id}` and `POST /risk/evaluate` do not; calling them returns
-404. An earlier version of this section documented all four as though they
-worked, which is worse than documenting none.
+Nine endpoints exist (Phase 13, Sprint 4); [`docs/api.md`](docs/api.md) is the
+reference. **The API has no authentication** — run it on localhost or a trusted
+network only (see `docs/api.md`, *Security*).
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --port 8000
@@ -662,13 +739,31 @@ Invoke-RestMethod -Uri http://127.0.0.1:8000/scan -Method Post `
 
 Returns `201` with `risk_score`, `decision`, `severity_breakdown`, the full
 `explanation` and `recommendation`, and the `deployment_id` that was written.
-Interactive docs are at `http://127.0.0.1:8000/docs`. Run it with no body and you
-get a real, persisted, zero-finding deployment — a clean scan is a recorded
-result, not a no-op.
+Interactive docs are at `http://127.0.0.1:8000/docs`. Run it with an empty JSON
+object and you get a real, persisted, zero-finding deployment whose decision is
+`BLOCK`: no scanner was selected, so nothing was examined. A clean scan is a
+scanner that ran and reported `NO_FINDINGS`.
 
 Drop `fixtures` and set `gitleaks = $true` to execute the real tool instead, if
 it is installed (§8). Every adapter degrades to `UNAVAILABLE` when its tool is
 missing, and a 201 still comes back with the failure reported per tool.
+
+Read the stored result back — nothing is re-scanned or re-scored:
+
+```powershell
+$id = 1
+Invoke-RestMethod "http://127.0.0.1:8000/deployments?environment=production&limit=10"
+Invoke-RestMethod "http://127.0.0.1:8000/deployments/$id"
+Invoke-RestMethod "http://127.0.0.1:8000/deployments/$id/findings?tool=GITLEAKS"
+Invoke-RestMethod "http://127.0.0.1:8000/risk/$id"          # score, both decisions, contributions
+Invoke-RestMethod "http://127.0.0.1:8000/explanation/$id"   # the stored explanation
+Invoke-RestMethod "http://127.0.0.1:8000/trends?branch=main"
+```
+
+To score a report a CI job produced itself, send it to `POST /risk/evaluate`
+with `data_origin = "REAL"` (or `"FIXTURE"` for sample data); the server runs no
+scanner and reads no file. Fixture paths in `POST /scan` must lie inside
+`fixtures/`, and fixtures are refused when `APP_ENV=production`.
 
 The scripts in the repository root remain the better thing to demonstrate,
 because they print what the model actually does rather than a summary of what it
@@ -678,7 +773,7 @@ should do:
 # 1. The six controlled scenarios, with the real outcome of each
 .\.venv\Scripts\python.exe run_integration_scenarios.py
 
-# 2. The same finding sets scored under three policies, written to reports/
+# 2. The same finding sets scored under four policies (S, C, X, G), written to reports/
 .\.venv\Scripts\python.exe xprisk_comparative.py
 ```
 
@@ -688,9 +783,8 @@ in `development/internal` and **58.2** in `production/internet-facing`. It also
 prints the two rows where the result contradicts the scenario name, which is
 worth showing rather than hiding (see §18, gap 1).
 
-`demo.cmd` (§13) runs both scripts and then opens the dashboard, in that order.
-The dashboard needs no server, no database and no Docker — it reads the risk
-engine directly, so it is unaffected by the API work.
+`demo.cmd` (§13) runs both scripts, then starts the API and the dashboard, in
+that order.
 
 For a live scanner run, with the tool installed (§8):
 
@@ -710,8 +804,9 @@ needs to be installed to demo it.
 
 ## 18. Project status
 
-Current delivery: **Phases 1-14 complete except the dashboard**, of the planned
-1-14.
+Current delivery: **Phases 1-14 complete; 15-16 implemented** (Sprint 6). The
+pipeline and gate are tested locally but have not yet run on GitHub, so their
+enforcement is not yet proven there ([`docs/ci-cd.md`](docs/ci-cd.md) §9).
 
 | Phase | Component | Status |
 |---|---|---|
@@ -721,16 +816,17 @@ Current delivery: **Phases 1-14 complete except the dashboard**, of the planned
 | 4 | Trivy, Checkov, Gitleaks, SonarQube integration | Complete (3 of 4 verified live) |
 | 5 | Finding collector | Complete |
 | 6 | Finding normalization | Complete |
-| 7 | PostgreSQL storage | Complete (SQLite verified; live PostgreSQL not yet run) |
+| 7 | PostgreSQL storage | Complete (Alembic migrations; SQLite and PostgreSQL 16 verified by the test suite) |
 | 8 | Context model | Complete |
 | 9 | Risk-scoring algorithm | Complete |
 | 10 | SAFE / WARNING / BLOCK thresholds | Complete |
 | 11 | Explainability engine | Complete |
 | 12 | Orchestration services | Complete (`scan_service` composes scan → normalize → score → explain → persist) |
-| 13 | FastAPI routers | Partial (`GET /health` and `POST /scan`; 5 routers planned) |
-| 14 | Streamlit dashboard | Partial (2 views, engine-bound) |
-| 15 | GitHub Actions CI/CD | Reference stub, inert |
-| 16-23 | Gate, historical analytics, performance, Docker, cloud, polish | Planned |
+| 13 | FastAPI routers | Complete (9 endpoints; unauthenticated; `GET /findings` search planned) |
+| 14 | Streamlit dashboard | Complete (6 views over the HTTP API, Sprint 5) |
+| 15 | GitHub Actions CI/CD | Implemented (tests, 4 scanner jobs, evaluation; first GitHub run pending) |
+| 16 | Risk-based deployment gate | Implemented (SAFE passes, WARNING needs Environment approval, BLOCK fails; first GitHub run pending) |
+| 17-23 | Historical analytics, performance, Docker, cloud, polish | Planned |
 
 Phase 12 was the last structural gap. Before it, the storage layer was correct
 but unreachable — nothing outside `tests/test_storage.py` called it, so
@@ -775,18 +871,20 @@ See [`demo-app/README.md`](demo-app/README.md),
   HTTP client, so the wrong-CLI-flag class of bug does not apply, but its
   severity handling is unconfirmed and probably needs its own policy the way
   Checkov's did.
-- **PostgreSQL.** SQLite only. The schema and ORM are engine-agnostic and this is
-  a `DATABASE_URL` change, but no live PostgreSQL run has been performed.
-- **The HTTP API beyond one endpoint.** `POST /scan` exists and is tested, but
-  `GET /risk/{id}`, `GET /explanation/{id}`, `GET /deployments` and
-  `POST /risk/evaluate` do not, so a stored assessment cannot be read back over
-  HTTP. The database is the only way to see one. The full pipeline is also
-  exercised by the scripts in the root directory, which is what §17 demonstrates.
+- **PostgreSQL in CI.** The migrations and the persistence tests have been run
+  against a live PostgreSQL 16 server (set `XPRISK_TEST_POSTGRES_URL`, see
+  `tests/conftest.py`), but nothing runs them automatically; without the variable
+  the PostgreSQL cases are skipped. The backend itself has not been operated
+  against PostgreSQL beyond the tests.
+- **API authentication.** The nine endpoints are unauthenticated, by design of
+  this prototype rather than oversight, and `POST /scan` runs scanners against
+  caller-named server paths. No default credential is shipped. A cross-deployment
+  `GET /findings` search is still planned.
 
 ### Reproducing the risk model
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -p no:cacheprovider -q   # 384 tests, 7 xfailed
+.\.venv\Scripts\python.exe -m pytest -p no:cacheprovider -q   # full suite; PostgreSQL cases skip without XPRISK_TEST_POSTGRES_URL
 .\.venv\Scripts\python.exe run_integration_scenarios.py       # the six scenarios
 .\.venv\Scripts\python.exe xprisk_comparative.py              # comparative study
 ```
@@ -811,16 +909,12 @@ where a single CRITICAL secret scores 29.3 and lands in SAFE.
 3. **Saturation hides differences.** Large real scanner outputs (651 and 283
    findings) score 100.0 in every context, so the score carries no information
    for them — see §7.5.
-4. **The dashboard reads the engine and database directly** rather than over
-   HTTP, and runs assessments from `fixtures/`. `POST /scan` now exists, so an
-   API client could replace this — but the dashboard was deliberately left
-   engine-bound so the demo needs no server, no database and no Docker. Both
-   paths call the same scoring function, and a test asserts they agree.
-5. **A stored assessment cannot be read back over HTTP.** `POST /scan` writes a
-   deployment, its findings and every contribution, but there is no
-   `GET /deployments/{id}` or `GET /risk/{id}`. The database is currently the only
-   reader, which means the read API is the natural next slice — the write side is
-   done and tested.
+4. **The dashboard needs the API running.** It is a pure HTTP client (Sprint 5),
+   so with the API down it shows only a connection error and the command that
+   starts it. Its presets replay `fixtures/` and are always labelled FIXTURE.
+5. **The API is unauthenticated.** Every stored assessment can be read, and
+   new ones written, by anyone who can reach the port. See `docs/api.md`,
+   *Security*.
 6. **The `sonarqube/` fixtures are the only invented data left.** Every other
    fixture is genuine scanner output, regenerated by
    `tools/regenerate_fixtures.py` and `tools/regenerate_trivy_fixtures.py`.
@@ -833,6 +927,10 @@ where a single CRITICAL secret scores 29.3 and lands in SAFE.
    failures so the gap is visible without breaking the suite;
    `tests/test_pyproject_markers.py` holds the assertions that will flip to
    passing when the taxonomy is applied.
+9. **The CI gate enforces the model's weaknesses too.** With the shipped demo
+   targets every real run is expected to BLOCK (saturation), and a single
+   CRITICAL secret passes as SAFE. The gate applies the configured decision and
+   does not correct it. See [`docs/ci-cd.md`](docs/ci-cd.md) §7.
 
 ### Three defects found while verifying the run instructions
 
@@ -931,27 +1029,32 @@ enforces on others:
 
 ### Completed ahead of plan
 
-- [x] Comparative analysis: severity-only vs severity+count vs context-aware
+- [x] Comparative analysis: severity-only (S) vs context-neutral severity ×
+      category (C) vs context-aware XPRisk (X) vs an any-CRITICAL severity gate (G)
       (`xprisk_comparative.py`, results in
       [`reports/comparative_study_results.json`](reports/comparative_study_results.json),
-      analysis in [`docs/risk-model.md`](docs/risk-model.md) §9). Done early
-      because Phase 9 made every constant injectable.
+      analysis in [`docs/risk-model.md`](docs/risk-model.md) §9). Corrected in
+      Sprint 2: the first version applied context to every policy, so it could not
+      isolate context. The corrected study does **not** show context-aware
+      decisions to be better (context changed 1 of 36 decisions). No max-CVSS
+      baseline yet, because the fixtures carry no CVSS data.
 
 ### Remaining
 
-- [ ] Read-side API: `GET /deployments`, `GET /deployments/{id}`,
-      `GET /risk/{id}`, `GET /explanation/{id}` (Phase 13). The write side is
-      done — `POST /scan` persists a full assessment — so a stored result can
-      only be read from the database today.
-- [ ] Dashboard over HTTP with five views: overview, findings, risk analysis,
-      explanations, trends (Phase 14). `POST /scan` now exists, so the write
-      path is available; the dashboard is engine-bound on purpose (§18, gap 4).
+- [x] Read-side API and `POST /risk/evaluate` (Phase 13, Sprint 4).
+- [ ] API authentication, and a cross-deployment `GET /findings`.
+- [x] Dashboard over HTTP: overview, history, findings, risk analysis,
+      explainability and assessment submission (Phase 14, Sprint 5).
 - [ ] SonarQube against a live instance (closes the last unverified adapter)
-- [ ] Live PostgreSQL run (currently SQLite only)
-- [ ] GitHub Actions pipeline running the full scan chain (Phase 15). This is
-      what would earn the "CI/CD" half of the title — `POST /scan` is now a
-      single call a gate could make, which it previously had nothing to call.
-- [ ] XPRisk as an enforced deployment gate: BLOCK stops the pipeline (Phase 16)
+- [ ] PostgreSQL cases in CI (they pass locally against PostgreSQL 16 with `XPRISK_TEST_POSTGRES_URL` set; skipped otherwise)
+- [x] GitHub Actions pipeline running the full scan chain (Phase 15, Sprint 6):
+      tests, Gitleaks, Trivy, Checkov, SonarQube when configured, evaluation of
+      REAL reports only.
+- [x] XPRisk as a deployment gate (Phase 16, Sprint 6): BLOCK fails the
+      workflow, WARNING waits for a protected Environment's reviewer.
+- [ ] Validate the pipeline on GitHub: a BLOCK failing the verdict and a WARNING
+      honouring an approval, after the owner configures the Environment
+      ([`docs/ci-cd.md`](docs/ci-cd.md) §4, §8).
 - [ ] Historical analytics: newly introduced vs resolved findings (Phase 17)
 - [ ] Calibration study: fit the weights to labelled incident data rather than
       asserting them (Phase 19). This is what would turn the risk model from a

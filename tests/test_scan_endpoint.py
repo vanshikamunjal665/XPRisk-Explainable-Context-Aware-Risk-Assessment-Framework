@@ -138,12 +138,21 @@ def test_risk_factors_store_raw_risk_not_share(storage, client):
 
 
 def test_a_clean_scan_still_records_a_deployment(storage, client):
-    """Zero findings is a result, not a no-op."""
+    """Zero findings is a result, not a no-op.
 
-    body = _post(client, gitleaks=False, fixtures={})
+    "Clean" means a scanner ran and reported nothing (``NO_FINDINGS``). This test
+    used to post a request that selected no scanner at all and expect SAFE; that
+    was the fail-open behaviour removed in Sprint 1 (A1). Selecting nothing is
+    covered by ``test_selecting_no_scanner_is_never_safe`` in
+    ``tests/test_scanner_coverage.py``.
+    """
 
+    body = _post(client, fixtures={"gitleaks": "fixtures/gitleaks/secrets_clean.json"})
+
+    assert body["statuses"] == {"gitleaks": "NO_FINDINGS"}
     assert body["finding_count"] == 0
     assert body["risk_score"] == 0.0
+    assert body["coverage"]["level"] == "FULL"
     assert body["decision"] == "SAFE"
 
     deployments = storage.list_deployments()
@@ -300,25 +309,25 @@ def test_context_changes_the_persisted_row(client):
 def test_the_api_matches_the_dashboard_for_the_same_findings(client):
     """One source of truth for scoring.
 
-    The dashboard computes in memory and the API persists. If the two ever
-    disagreed, the number on screen would depend on which view was open, which
-    is the kind of inconsistency an examiner notices immediately.
+    Before Sprint 5 the dashboard computed in memory and the API persisted, so
+    this test guarded against the two disagreeing. The dashboard now submits
+    through ``POST /risk/evaluate``; what it displays for a preset must equal
+    what ``POST /scan`` produces for the same recorded findings.
     """
 
-    from dashboard.service import FIXTURE_PRESETS, DashboardData
+    from dashboard.api_client import XPRiskClient
+    from dashboard.service import FIXTURE_PRESETS, build_preset_request
 
     body = _post(client)
     preset = [k for k in FIXTURE_PRESETS if k.startswith("Secrets")][0]
-    bundle = DashboardData().run_assessment(
-        DashboardData().load_fixture_findings(preset),
-        environment="production",
-        exposure="internet-facing",
-        change_status="new",
-    )
+    shown = XPRiskClient("http://testserver", http=client).evaluate(build_preset_request(
+        preset, environment="production", exposure="internet-facing", change_status="new",
+    ))
 
-    assert body["risk_score"] == pytest.approx(bundle.risk_score)
-    assert body["decision"] == bundle.decision
-    assert body["base_score"] == pytest.approx(bundle.base_score)
+    assert body["risk_score"] == pytest.approx(shown["risk_score"]) == pytest.approx(51.36)
+    assert body["decision"] == shown["decision"]
+    assert body["base_score"] == pytest.approx(shown["base_score"])
+    assert body["explanation"] == shown["explanation"]
 
 
 # -- the service, without HTTP -----------------------------------------------
@@ -344,12 +353,19 @@ def test_service_returns_a_full_outcome(service):
 
 
 def test_scan_request_defaults_to_scanning_nothing(storage):
-    """Defaults are safe: nothing runs unless asked."""
+    """Defaults run nothing unless asked, and nothing examined is never SAFE.
+
+    Before Sprint 1 (A1) this asserted ``decision == "SAFE"``, which is exactly
+    the fail-open behaviour that was removed: the score is 0 because no scanner
+    looked, not because nothing is wrong.
+    """
 
     outcome = ScanService(storage=storage).assess(ScanRequest())
     assert outcome.statuses == {}
     assert outcome.finding_count == 0
-    assert outcome.decision == "SAFE"
+    assert outcome.score_decision == "SAFE"
+    assert outcome.decision != "SAFE"
+    assert outcome.coverage["level"] == "NONE"
 
 
 def test_the_service_does_not_import_http(storage):

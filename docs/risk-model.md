@@ -318,52 +318,182 @@ engineering contribution, and not as a validated risk metric.
 
 Because every constant is injectable, the same findings can be scored under
 different policies without editing code. `xprisk_comparative.py` does this and
-writes `reports/comparative_study_results.json`.
+writes `reports/comparative_study_results.json` (report version 2).
 
-Three policies are compared:
+> **Correction (Sprint 2, A6).** The first version of this study defined policies
+> C and X as the same object, `RiskEngine(DEFAULT_RISK_SETTINGS)`, and left the
+> context multipliers switched on for S. All three policies therefore applied
+> deployment context. All 32 C-vs-X rows were identical, and the study could not
+> isolate what context contributes. The previous text of this section claimed C
+> was context-neutral and scored "36.4 in both" contexts, which the committed
+> results contradicted. The harness, the results file and this section have been
+> rebuilt. `tests/test_comparative_study.py` now fails if they disagree again.
 
-| Label | Meaning |
-|-------|---------|
-| **S** | Severity only. No category multiplier, no context. |
-| **C** | Severity × category. Count-driven, context-neutral. |
-| **X** | C plus context. The full XPRisk model. |
+### 9.1 Policies
 
-### What the comparison actually shows
+S, C and X run through the unchanged production `RiskEngine`, with the production
+curve and thresholds (SAFE < 30 ≤ WARNING < 70 ≤ BLOCK). They differ only in the
+injected `RiskSettings`, so each step isolates one model layer:
 
-For the IaC finding sets, where severity is uniform (all MEDIUM, because of 7.3),
-**S and C give identical rankings**, since all findings share one severity and
-one category. Context (X) then separates identical findings by deployment target,
-which is the contribution S and C structurally cannot make.
+| ID | Policy | Severity | Category | Context | Output |
+|----|--------|----------|----------|---------|--------|
+| **S** | Severity-only score | production weights | 1.0 | 1.0 | score + band |
+| **C** | Severity × category, context-neutral | production weights | production | 1.0 | score + band |
+| **X** | XPRisk context-aware (production default) | production weights | production | production | score + band |
+| **G** | Severity gate | any CRITICAL? | – | – | BLOCK / SAFE |
 
-Discrimination between insecure and clean (`reports/comparative_study_results.json`):
+* S → C isolates the **category** multipliers.
+* C → X isolates the **deployment-context** multipliers and the uplift cap. In
+  the neutral context (`development/internal/existing`, every multiplier 1.0),
+  X equals C exactly.
+* G is the conventional industry gate (e.g. `trivy --exit-code 1 --severity
+  CRITICAL`). It has no score.
 
-| Policy | Context | Insecure | Clean | Ratio |
-|--------|---------|---------:|------:|------:|
-| S | development/internal | 79.0 | 42.0 | 1.88x |
-| C | development/internal | 81.4 | 45.2 | 1.80x |
-| X | development/internal | 81.4 | 45.2 | 1.80x |
-| S | production/exposed | 100.0 | 67.2 | 1.49x |
-| C | production/exposed | 100.0 | 72.3 | 1.38x |
-| X | production/exposed | 100.0 | 72.3 | 1.38x |
+**A maximum-CVSS baseline is not run.** The committed Trivy fixtures carry no
+CVSS data (`tools/regenerate_trivy_fixtures.py` omits the field), and the
+finding sets are severity counts, so any CVSS value would be invented. The report
+records this under `unavailable_baselines`.
 
-**Honest reading of this table.** It does **not** show the full model
-outperforming the baselines, and this report will not claim that it does:
+The four contexts are `development/internal` (existing), `staging/internal`
+(existing), `production/internal` (existing) and `production/internet-facing`
+(new). The nine finding sets reproduce verified scanner runs (§7.3, §7.5) or the
+threshold-relevant cases, including the six-finding set used by integration
+TEST 4 and TEST 5.
 
-- The ratios are close, and the full model's ratio is marginally *lower* in
-  production because the uplift cap compresses the top of the range.
-- For the container finding sets derived from the real Trivy runs, **all three
-  policies produce 100.0 in every context**. Per 7.5, saturation means no
-  discrimination at all.
-- The distinguishing evidence for context-awareness is not the aggregate ratio.
-  It is that **X scores identical findings differently across deployment
-  contexts while S and C cannot**, demonstrated directly in integration TEST 4
-  and TEST 5 where the same six findings score 36.4 in development and 58.2 in
-  production under X, and 36.4 in both under C.
+### 9.2 Scenario-wise results
 
-A fair conclusion: severity aggregation is the dominant signal for small,
-uniform finding sets; context-awareness adds a dimension the baselines lack; and
-for large finding sets all three saturate and none is informative. Phase 19 must
-test whether that trade-off holds on real data.
+Score and decision per policy. `n/a` = G produces no score.
+
+| Finding set | Context | S | C | X | G |
+|---|---|---|---|---|---|
+| 2 real secret findings | development/internal | 25.0 SAFE | 32.1 WARNING | 32.1 WARNING | n/a BLOCK |
+| 2 real secret findings | staging/internal | 25.0 SAFE | 32.1 WARNING | 36.9 WARNING | n/a BLOCK |
+| 2 real secret findings | production/internal | 25.0 SAFE | 32.1 WARNING | 44.9 WARNING | n/a BLOCK |
+| 2 real secret findings | production/internet-facing | 25.0 SAFE | 32.1 WARNING | 51.4 WARNING | n/a BLOCK |
+| 1 CRITICAL secret | development/internal | 13.3 SAFE | 18.3 SAFE | 18.3 SAFE | n/a BLOCK |
+| 1 CRITICAL secret | staging/internal | 13.3 SAFE | 18.3 SAFE | 21.1 SAFE | n/a BLOCK |
+| 1 CRITICAL secret | production/internal | 13.3 SAFE | 18.3 SAFE | 25.7 SAFE | n/a BLOCK |
+| 1 CRITICAL secret | production/internet-facing | 13.3 SAFE | 18.3 SAFE | 29.3 SAFE | n/a BLOCK |
+| 5 MEDIUM iac | development/internal | 30.0 WARNING | 32.0 WARNING | 32.0 WARNING | n/a SAFE |
+| 5 MEDIUM iac | staging/internal | 30.0 WARNING | 32.0 WARNING | 36.8 WARNING | n/a SAFE |
+| 5 MEDIUM iac | production/internal | 30.0 WARNING | 32.0 WARNING | 44.8 WARNING | n/a SAFE |
+| 5 MEDIUM iac | production/internet-facing | 30.0 WARNING | 32.0 WARNING | 51.2 WARNING | n/a SAFE |
+| 6 MEDIUM iac | development/internal | 34.0 WARNING | 36.4 WARNING | 36.4 WARNING | n/a SAFE |
+| 6 MEDIUM iac | staging/internal | 34.0 WARNING | 36.4 WARNING | 41.9 WARNING | n/a SAFE |
+| 6 MEDIUM iac | production/internal | 34.0 WARNING | 36.4 WARNING | 51.0 WARNING | n/a SAFE |
+| 6 MEDIUM iac | production/internet-facing | 34.0 WARNING | 36.4 WARNING | 58.2 WARNING | n/a SAFE |
+| 8 MEDIUM iac (clean) | development/internal | 42.0 WARNING | 45.2 WARNING | 45.2 WARNING | n/a SAFE |
+| 8 MEDIUM iac (clean) | staging/internal | 42.0 WARNING | 45.2 WARNING | 52.0 WARNING | n/a SAFE |
+| 8 MEDIUM iac (clean) | production/internal | 42.0 WARNING | 45.2 WARNING | 63.3 WARNING | n/a SAFE |
+| 8 MEDIUM iac (clean) | production/internet-facing | 42.0 WARNING | 45.2 WARNING | 72.3 BLOCK | n/a SAFE |
+| 24 MEDIUM iac (insecure) | development/internal | 79.0 BLOCK | 81.4 BLOCK | 81.4 BLOCK | n/a SAFE |
+| 24 MEDIUM iac (insecure) | staging/internal | 79.0 BLOCK | 81.4 BLOCK | 93.6 BLOCK | n/a SAFE |
+| 24 MEDIUM iac (insecure) | production/internal | 79.0 BLOCK | 81.4 BLOCK | 100.0 BLOCK | n/a SAFE |
+| 24 MEDIUM iac (insecure) | production/internet-facing | 79.0 BLOCK | 81.4 BLOCK | 100.0 BLOCK | n/a SAFE |
+| 651 CRIT/HIGH/MED/LOW container | development/internal | 100.0 BLOCK | 100.0 BLOCK | 100.0 BLOCK | n/a BLOCK |
+| 651 CRIT/HIGH/MED/LOW container | staging/internal | 100.0 BLOCK | 100.0 BLOCK | 100.0 BLOCK | n/a BLOCK |
+| 651 CRIT/HIGH/MED/LOW container | production/internal | 100.0 BLOCK | 100.0 BLOCK | 100.0 BLOCK | n/a BLOCK |
+| 651 CRIT/HIGH/MED/LOW container | production/internet-facing | 100.0 BLOCK | 100.0 BLOCK | 100.0 BLOCK | n/a BLOCK |
+| 283 CRIT/HIGH/MED/LOW container | development/internal | 100.0 BLOCK | 100.0 BLOCK | 100.0 BLOCK | n/a BLOCK |
+| 283 CRIT/HIGH/MED/LOW container | staging/internal | 100.0 BLOCK | 100.0 BLOCK | 100.0 BLOCK | n/a BLOCK |
+| 283 CRIT/HIGH/MED/LOW container | production/internal | 100.0 BLOCK | 100.0 BLOCK | 100.0 BLOCK | n/a BLOCK |
+| 283 CRIT/HIGH/MED/LOW container | production/internet-facing | 100.0 BLOCK | 100.0 BLOCK | 100.0 BLOCK | n/a BLOCK |
+| 1 CRIT secret + 24 MEDIUM iac | development/internal | 81.5 BLOCK | 84.7 BLOCK | 84.7 BLOCK | n/a BLOCK |
+| 1 CRIT secret + 24 MEDIUM iac | staging/internal | 81.5 BLOCK | 84.7 BLOCK | 97.3 BLOCK | n/a BLOCK |
+| 1 CRIT secret + 24 MEDIUM iac | production/internal | 81.5 BLOCK | 84.7 BLOCK | 100.0 BLOCK | n/a BLOCK |
+| 1 CRIT secret + 24 MEDIUM iac | production/internet-facing | 81.5 BLOCK | 84.7 BLOCK | 100.0 BLOCK | n/a BLOCK |
+
+### 9.3 Label-free metrics
+
+There are no ground-truth labels, so nothing below measures which policy is
+*correct*. These are observable properties of each policy.
+
+| Policy | Sets whose score varies with context | Sets whose decision varies with context | Saturated rows (score 100) | CRITICAL-present-but-SAFE rows |
+|---|---:|---:|---:|---:|
+| S | 0/9 | 0/9 | 8/36 | 8/36 |
+| C | 0/9 | 0/9 | 8/36 | 4/36 |
+| X | 7/9 | 1/9 | 12/36 | 4/36 |
+| G | 0/9 | 0/9 | n/a | 0/36 |
+
+Pairwise decision agreement over the 36 finding-set × context cells:
+
+| Pair | Agree | Total |
+|---|---:|---:|
+| S-C | 32 | 36 |
+| S-X | 31 | 36 |
+| S-G | 12 | 36 |
+| C-X | 35 | 36 |
+| C-G | 12 | 36 |
+| X-G | 12 | 36 |
+
+Insecure vs hardened Checkov IaC (24 vs 8 MEDIUM findings):
+
+| Policy | Context | Insecure | Hardened | Ratio | Decisions differ? |
+|---|---|---:|---:|---:|---|
+| S | every context | 79.0 BLOCK | 42.0 WARNING | 1.88x | yes |
+| C | every context | 81.4 BLOCK | 45.2 WARNING | 1.80x | yes |
+| X | development/internal | 81.4 BLOCK | 45.2 WARNING | 1.80x | yes |
+| X | staging/internal | 93.6 BLOCK | 52.0 WARNING | 1.80x | yes |
+| X | production/internal | 100.0 BLOCK | 63.3 WARNING | 1.58x | yes |
+| X | production/internet-facing | 100.0 BLOCK | 72.3 BLOCK | 1.38x | **no** |
+| G | every context | SAFE | SAFE | n/a | no |
+
+For the Trivy container pair (651 vs 283 findings), **no policy separates the
+two**: S, C and X score 100.0 BLOCK for both in every context, and G blocks both
+because the hardened image still carries 5 CRITICAL advisories.
+
+### 9.4 What the comparison shows
+
+1. **The study now isolates context.** S, C and G give the same score and
+   decision for a finding set in every context (0/9 sets vary). X varies in 7 of
+   9 sets. The two that do not vary are the container sets, which saturate at
+   100 under every policy (§7.5).
+2. **Context changes scores far more than decisions.** X differs from C in 21
+   of 36 scores but in **1 of 36 decisions**. With these thresholds, context
+   mostly moves a score within its band.
+3. **The one decision context changes reduces discrimination.** That decision
+   is the hardened IaC set (8 MEDIUM findings) in production/internet-facing,
+   which X moves from WARNING to BLOCK. In that context X blocks the hardened
+   and the insecure IaC sets alike, while S and C separate them (BLOCK vs
+   WARNING) in every context. The insecure set saturates at 100, which also
+   lowers the score ratio from 1.80x to 1.38x.
+4. **Context increases saturation.** X has 12 saturated rows against 8 for C,
+   so in production it ranks fewer finding sets apart.
+5. **Category multipliers matter more to decisions than context here.** S → C
+   changes 4 decisions (the two real secrets move from SAFE to WARNING in every
+   context); C → X changes 1.
+6. **The severity gate catches what the scores miss, and misses what they
+   catch.** G is the only policy that blocks the single CRITICAL secret. S, C
+   and X all call it SAFE in every context (§7.2), and S also calls the two real
+   secrets SAFE. But G ignores volume: it passes 24 MEDIUM IaC findings as SAFE,
+   and it agrees with every score policy in only 12 of 36 cells.
+
+**Conclusion.** These results **do not show that the context-aware model makes
+better decisions** than the context-neutral baseline C. They show that context
+is an effective, auditable lever on the *score*: identical findings score
+higher in production and when internet-facing (for example 36.4 → 58.2 for the
+six-finding set, where C stays at 36.4). Under the current thresholds, though,
+it changed only one decision across these scenarios, and that change removed the
+separation between the insecure and hardened IaC configurations. Whether a
+stricter production gate is *desirable* is a risk-appetite question that only
+labelled outcome data can answer (§8). The single-CRITICAL miss shared by S, C
+and X, which G avoids, is the strongest evidence here for the severity-floor
+question in §7.2. That question is still open and is not implemented in the
+production engine.
+
+### 9.5 Reproducing and guarding the results
+
+```powershell
+.\.venv\Scripts\python.exe xprisk_comparative.py          # print and rewrite the report
+.\.venv\Scripts\python.exe xprisk_comparative.py --check  # exit 1 if the committed report is stale
+```
+
+The harness is deterministic and writes LF-terminated JSON, so a re-run leaves
+the tracked file byte-identical. `tests/test_comparative_study.py` asserts that
+C and S are context-invariant, that X responds to context and equals C in the
+neutral context, that G blocks exactly the sets containing a CRITICAL finding,
+that the policies are distinct, that the committed report matches a fresh run,
+and that every number in the tables above matches the report.
 
 ---
 

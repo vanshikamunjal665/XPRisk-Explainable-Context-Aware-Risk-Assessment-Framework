@@ -25,6 +25,18 @@ Sentences are composed from the assessment's own fields. There is no
 lookup table of "interesting" messages and no per-scenario special-casing, so
 an explanation for a finding set nobody anticipated is as valid as one for the
 integration scenarios.
+
+Scanner coverage (Sprint 1, A1)
+-------------------------------
+``build_explanation`` optionally takes a
+:class:`~risk_engine.coverage.CoverageAssessment`. When it is supplied, the
+explanation's ``decision`` is the *final* decision (the more restrictive of the
+score band and the coverage floor), ``score_decision`` keeps the band the score
+alone produced, and two derivation steps are appended after ``decision``:
+``coverage`` and ``final_decision``. The score arithmetic is untouched, so the
+re-derivation guarantee above still holds. When coverage is not supplied the
+payload is exactly what it was before, with ``score_decision`` equal to
+``decision``.
 """
 
 from __future__ import annotations
@@ -32,6 +44,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from risk_engine.coverage import CoverageAssessment
 from risk_engine.engine import RiskAssessment
 from risk_engine.thresholds import Decision
 from explainability.contributors import (
@@ -92,6 +105,11 @@ class Explanation:
     uncapped_multiplier: float
     capped_multiplier: float
     settings_snapshot: dict = field(default_factory=dict)
+    #: The band the score alone maps to. Equals ``decision`` unless scanner
+    #: coverage raised it.
+    score_decision: Decision | None = None
+    #: ``CoverageAssessment.to_dict()`` when coverage was evaluated, else None.
+    coverage: dict | None = None
 
     # -- convenience --------------------------------------------------------
 
@@ -127,20 +145,79 @@ class Explanation:
             "uncapped_multiplier": self.uncapped_multiplier,
             "capped_multiplier": self.capped_multiplier,
             "settings_snapshot": dict(self.settings_snapshot),
+            "score_decision": (self.score_decision or self.decision).value,
+            "coverage": dict(self.coverage) if self.coverage is not None else None,
         }
 
 
-def _headline(assessment: RiskAssessment) -> str:
-    return (
-        f"Risk score {assessment.risk_score:.1f}/100 -> {assessment.decision.value}"
-    )
+def _headline(
+    assessment: RiskAssessment,
+    decision: Decision | None = None,
+    coverage: CoverageAssessment | None = None,
+) -> str:
+    final = decision or assessment.decision
+    text = f"Risk score {assessment.risk_score:.1f}/100 -> {final.value}"
+    if final is not assessment.decision:
+        text += (
+            f" (score band {assessment.decision.value}, raised by incomplete "
+            f"scanner coverage)"
+        )
+    elif coverage is not None and not coverage.is_complete:
+        text += " (scanner coverage incomplete)"
+    return text
 
 
-def _summary(assessment: RiskAssessment, top: tuple[FindingContributor, ...], dominant: str | None) -> str:
+def _coverage_sentence(
+    assessment: RiskAssessment, coverage: CoverageAssessment, final: Decision
+) -> str:
+    """Describe coverage and, when it moved the decision, say so explicitly."""
+
+    if coverage.is_complete:
+        return f" Scanner coverage is complete: {coverage.reason()}."
+    text = f" Scanner coverage is {coverage.level.value}: {coverage.reason()}."
+    if final is not assessment.decision:
+        text += (
+            f" The score alone maps to {assessment.decision.value}, but incomplete "
+            f"coverage sets a minimum decision of {coverage.floor.value}, so the "
+            f"deployment is assessed as {final.value}. Findings from scanners that "
+            "did not complete are unknown, not absent."
+        )
+    else:
+        text += (
+            f" The score already maps to {assessment.decision.value}, which is at least "
+            f"as restrictive as the coverage minimum of {coverage.floor.value}."
+        )
+    return text
+
+
+def _summary(
+    assessment: RiskAssessment,
+    top: tuple[FindingContributor, ...],
+    dominant: str | None,
+    coverage: CoverageAssessment | None = None,
+    final: Decision | None = None,
+) -> str:
     """Compose the summary sentence from the assessment's own numbers."""
 
+    text = _score_summary(assessment, top, dominant, coverage)
+    if coverage is not None:
+        text += _coverage_sentence(assessment, coverage, final or assessment.decision)
+    return text
+
+
+def _score_summary(
+    assessment: RiskAssessment,
+    top: tuple[FindingContributor, ...],
+    dominant: str | None,
+    coverage: CoverageAssessment | None = None,
+) -> str:
     count = assessment.finding_count
     if count == 0:
+        if coverage is not None and not coverage.is_complete:
+            return (
+                "No findings were reported by the scanners that completed, so the "
+                "base score is 0 and no context uplift applies."
+            )
         return (
             "No findings were reported, so the base score is 0 and no context "
             "uplift applies. This deployment is assessed as SAFE."
@@ -186,7 +263,11 @@ def _summary(assessment: RiskAssessment, top: tuple[FindingContributor, ...], do
     return text
 
 
-def _derivation(assessment: RiskAssessment) -> tuple[DerivationStep, ...]:
+def _derivation(
+    assessment: RiskAssessment,
+    coverage: CoverageAssessment | None = None,
+    final: Decision | None = None,
+) -> tuple[DerivationStep, ...]:
     """The ordered arithmetic that produced the score."""
 
     steps: list[DerivationStep] = []
@@ -254,6 +335,29 @@ def _derivation(assessment: RiskAssessment) -> tuple[DerivationStep, ...]:
         )
     )
 
+    if coverage is not None:
+        final = final or coverage.apply(assessment.decision)
+        steps.append(
+            DerivationStep(
+                step="coverage",
+                expression=(
+                    f"{coverage.level.value}: {coverage.reason()} -> minimum decision "
+                    f"{coverage.floor.value}"
+                ),
+                value=float(coverage.floor.severity_rank),
+            )
+        )
+        steps.append(
+            DerivationStep(
+                step="final_decision",
+                expression=(
+                    f"max(score band {assessment.decision.value}, coverage minimum "
+                    f"{coverage.floor.value}) -> {final.value}"
+                ),
+                value=float(final.severity_rank),
+            )
+        )
+
     return tuple(steps)
 
 
@@ -261,23 +365,29 @@ def build_explanation(
     assessment: RiskAssessment,
     *,
     top_n: int = DEFAULT_TOP_CONTRIBUTORS,
+    coverage: CoverageAssessment | None = None,
 ) -> Explanation:
-    """Build the structured explanation for a completed assessment."""
+    """Build the structured explanation for a completed assessment.
+
+    ``coverage``, when given, makes the explanation describe the final decision
+    rather than the score band alone. See the module docstring.
+    """
 
     finding_contributors = select_finding_contributors(assessment, limit=top_n)
     context_contributors = select_context_contributors(assessment)
     dominant = dominant_category(assessment)
+    final = coverage.apply(assessment.decision) if coverage is not None else assessment.decision
 
     return Explanation(
-        decision=assessment.decision,
+        decision=final,
         risk_score=assessment.risk_score,
         base_score=assessment.base_score,
         total_raw=assessment.total_raw,
         finding_count=assessment.finding_count,
         context=assessment.context.to_dict(),
-        headline=_headline(assessment),
-        summary=_summary(assessment, finding_contributors, dominant),
-        derivation=_derivation(assessment),
+        headline=_headline(assessment, final, coverage),
+        summary=_summary(assessment, finding_contributors, dominant, coverage, final),
+        derivation=_derivation(assessment, coverage, final),
         finding_contributors=finding_contributors,
         context_contributors=context_contributors,
         severity_breakdown=severity_counts(assessment),
@@ -289,4 +399,6 @@ def build_explanation(
         uncapped_multiplier=assessment.uplift.uncapped,
         capped_multiplier=assessment.uplift.capped,
         settings_snapshot=dict(assessment.settings_snapshot),
+        score_decision=assessment.decision,
+        coverage=coverage.to_dict() if coverage is not None else None,
     )

@@ -1,215 +1,850 @@
-"""Dashboard tests.
+"""Dashboard tests (Sprint 5: the API-driven dashboard).
 
-The Streamlit UI itself is exercised manually; these tests lock down the
-data-transformation layer and the service facade the UI depends on.
+Four layers, none of which needs a live server:
+
+* ``XPRiskClient`` against ``httpx.MockTransport``: success, every failure mode.
+* The pure helpers (``service``, ``transforms``): request bodies, REAL/FIXTURE
+  labelling, formatting.
+* Rendering with Streamlit's ``AppTest``, the API mocked by a fake that serves
+  responses recorded once from the real application. The recording keeps the
+  mocks faithful to the real contract instead of hand-written approximations.
+* End to end: the dashboard's client talking to the real app in-process.
 """
 
 from __future__ import annotations
 
-from collections import Counter
+import ast
+import copy
+import json
 from pathlib import Path
+from typing import Any, Callable
 
+import httpx
 import pytest
+from streamlit.testing.v1 import AppTest
 
-from dashboard import transforms
-from dashboard.service import DashboardData, FIXTURE_PRESETS
-from normalizer.models import Category, Severity, XPRiskFinding
-from risk_engine.engine import RiskEngine
-from risk_engine.context import DeploymentContext
+from dashboard import api_client, service, transforms
+from dashboard.api_client import ApiError, ApiUnavailable, XPRiskClient
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+APP = REPO_ROOT / "dashboard" / "app.py"
+BASE = "http://api.test"
 
 
-def _finding(idx: int, severity: Severity, category: Category, tool: str = "gitleaks"):
-    return XPRiskFinding(
-        id=f"xprisk-{idx:04d}",
-        tool=tool,
-        category=category,
-        severity=severity,
-        finding_id=f"F{idx}",
-        resource=f"res_{idx}",
-        file="main.tf",
-        line=idx,
-        description="demo finding",
+def mock_client(handler: Callable[[httpx.Request], httpx.Response]) -> XPRiskClient:
+    return XPRiskClient(BASE, http=httpx.Client(base_url=BASE, transport=httpx.MockTransport(handler)))
+
+
+def json_response(status: int, payload: Any) -> httpx.Response:
+    return httpx.Response(status, json=payload)
+
+
+# =====================================================================================
+# 1. API client
+# =====================================================================================
+
+
+def test_the_default_api_url_is_local_and_overridable(monkeypatch):
+    monkeypatch.delenv(api_client.API_URL_ENV, raising=False)
+    assert api_client.configured_api_url() == "http://127.0.0.1:8000"
+    monkeypatch.setenv(api_client.API_URL_ENV, "https://xprisk.internal:9000/")
+    assert api_client.configured_api_url() == "https://xprisk.internal:9000"
+    assert XPRiskClient().base_url == "https://xprisk.internal:9000"
+
+
+@pytest.mark.parametrize("url", ["ftp://host", "localhost:8000", "http://", "file:///etc/passwd"])
+def test_a_non_http_api_url_is_rejected(url):
+    with pytest.raises(ValueError):
+        XPRiskClient(url)
+
+
+def test_timeout_is_configurable_and_sane(monkeypatch):
+    monkeypatch.setenv(api_client.API_TIMEOUT_ENV, "3.5")
+    assert api_client.configured_timeout() == 3.5
+    for bad in ("zero", "-1", "0"):
+        monkeypatch.setenv(api_client.API_TIMEOUT_ENV, bad)
+        assert api_client.configured_timeout() == api_client.DEFAULT_TIMEOUT
+
+
+def test_success_sends_only_the_filters_given():
+    from datetime import datetime, timezone
+
+    seen = {}
+
+    def handler(request):
+        seen["path"], seen["params"] = request.url.path, dict(request.url.params)
+        return json_response(200, {"items": [], "total": 0, "limit": 10, "offset": 20})
+
+    body = mock_client(handler).list_deployments(
+        environment="production", branch="", decision=None,
+        since=datetime(2026, 1, 2, tzinfo=timezone.utc), limit=10, offset=20,
     )
+    assert body["total"] == 0
+    assert seen["path"] == "/deployments"
+    assert seen["params"] == {"environment": "production", "since": "2026-01-02T00:00:00+00:00",
+                              "limit": "10", "offset": "20"}
 
 
-def _assessment():
-    findings = [
-        _finding(1, Severity.CRITICAL, Category.SECRET),
-        _finding(2, Severity.HIGH, Category.CONTAINER, tool="trivy"),
-        _finding(3, Severity.MEDIUM, Category.IAC, tool="checkov"),
-    ]
-    engine = RiskEngine()
-    context = engine.context_model.build(
-        environment="production", exposure="internet-facing", change_status="new"
-    )
-    return engine.assess(findings, context)
+@pytest.mark.parametrize(
+    ("call", "method", "path"),
+    [
+        (lambda c: c.health(), "GET", "/health"),
+        (lambda c: c.get_deployment(7), "GET", "/deployments/7"),
+        (lambda c: c.list_findings(7, tool="TRIVY"), "GET", "/deployments/7/findings"),
+        (lambda c: c.get_risk(7, limit=5), "GET", "/risk/7"),
+        (lambda c: c.get_explanation(7), "GET", "/explanation/7"),
+        (lambda c: c.trends(branch="main"), "GET", "/trends"),
+        (lambda c: c.evaluate({"reports": {}}), "POST", "/risk/evaluate"),
+    ],
+)
+def test_every_endpoint_is_routed(call, method, path):
+    seen = {}
+
+    def handler(request):
+        seen["method"], seen["path"] = request.method, request.url.path
+        return json_response(200, {})
+
+    call(mock_client(handler))
+    assert (seen["method"], seen["path"]) == (method, path)
 
 
-def test_transforms_module_imports():
-    assert hasattr(transforms, "findings_table")
+def test_evaluate_posts_the_body_as_json():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return json_response(201, {"deployment_id": 3})
+
+    body = {"reports": {"gitleaks": {"data_origin": "FIXTURE", "report": []}}}
+    assert mock_client(handler).evaluate(body) == {"deployment_id": 3}
+    assert seen["body"] == body
 
 
-def test_service_module_imports():
-    assert hasattr(DashboardData, "run_assessment")
+@pytest.mark.parametrize(
+    ("status", "payload", "detail"),
+    [
+        (404, {"detail": "deployment 9 not found"}, "deployment 9 not found"),
+        (409, {"detail": "record_version is NULL"}, "record_version is NULL"),
+        (503, {"detail": "database unavailable or not migrated (OperationalError)"}, "database unavailable"),
+        (422, {"detail": [{"loc": ["body", "reports", "gitleaks", "data_origin"], "msg": "Field required"}]},
+         "reports.gitleaks.data_origin: Field required"),
+        (500, {"detail": "internal error: KeyError"}, "internal error: KeyError"),
+    ],
+)
+def test_http_errors_become_api_errors_with_the_detail(status, payload, detail):
+    with pytest.raises(ApiError) as caught:
+        mock_client(lambda r: json_response(status, payload)).get_risk(9)
+    assert caught.value.status_code == status
+    assert detail in caught.value.detail
+    assert not isinstance(caught.value, ApiUnavailable)
 
 
-def test_app_py_compiles():
-    import py_compile
+def test_a_non_json_error_keeps_the_text():
+    with pytest.raises(ApiError) as caught:
+        mock_client(lambda r: httpx.Response(502, text="Bad Gateway from proxy")).health()
+    assert caught.value.status_code == 502 and "Bad Gateway" in caught.value.detail
 
-    py_compile.compile(str(Path("dashboard/app.py")), doraise=True)
+
+def test_a_non_json_success_is_an_error_not_a_crash():
+    with pytest.raises(ApiError, match="non-JSON"):
+        mock_client(lambda r: httpx.Response(200, text="<html>")).health()
 
 
-def test_findings_table_sanitizes_and_is_complete():
-    rows = transforms.findings_table(
-        [_finding(1, Severity.LOW, Category.SOURCE_CODE, tool="sonarqube")]
-    )
-    assert len(rows) == 1
+@pytest.mark.parametrize("exc", [httpx.ConnectError("refused"), httpx.ReadTimeout("slow"),
+                                 httpx.RemoteProtocolError("hangup")])
+def test_transport_failures_are_api_unavailable(exc):
+    def handler(request):
+        raise exc
+
+    with pytest.raises(ApiUnavailable) as caught:
+        mock_client(handler).list_deployments()
+    assert caught.value.status_code is None
+    assert BASE in caught.value.detail
+
+
+# =====================================================================================
+# 2. Request building and REAL / FIXTURE labelling
+# =====================================================================================
+
+CTX = dict(environment="production", exposure="internet-facing", change_status="new")
+
+
+def test_presets_are_labelled_as_recorded_not_as_real_scans():
+    for label, preset in service.FIXTURE_PRESETS.items():
+        assert "real scan" not in label.lower(), label
+        assert "FIXTURE" in preset.note, f"{label}: the note must say the data is replayed as FIXTURE"
+        for relative in preset.fixtures.values():
+            assert (REPO_ROOT / relative).is_file(), relative
+
+
+@pytest.mark.parametrize("label", list(service.FIXTURE_PRESETS))
+def test_a_preset_is_always_sent_as_fixture(label):
+    body = service.build_preset_request(label, **CTX, branch="main", commit_id="abc")
+    assert body["reports"] and set(body["reports"]) == set(service.FIXTURE_PRESETS[label].fixtures)
+    assert {r["data_origin"] for r in body["reports"].values()} == {"FIXTURE"}
+    assert body["failed_scanners"] == {}
+    assert body["context"] == CTX and body["branch"] == "main" and body["commit_id"] == "abc"
+
+
+def test_an_unreadable_preset_fixture_is_sent_as_a_failed_scanner(monkeypatch):
+    label = next(k for k in service.FIXTURE_PRESETS if k.startswith("Secrets"))
+    broken = service.FixturePreset(label=label, fixtures={"gitleaks": "fixtures/does-not-exist.json"}, note="x")
+    monkeypatch.setitem(service.FIXTURE_PRESETS, label, broken)
+
+    body = service.build_preset_request(label, **CTX)
+    assert body["reports"] == {}
+    assert body["failed_scanners"]["gitleaks"]["status"] == "FAILED"
+
+
+def test_an_upload_must_declare_its_origin():
+    with pytest.raises(service.ReportError, match="REAL scanner output or FIXTURE"):
+        service.build_upload_request({"gitleaks": []}, data_origin=None, **CTX)
+
+
+def test_a_repository_fixture_cannot_be_uploaded_as_real():
+    fixture = json.loads((REPO_ROOT / "fixtures/gitleaks/secrets_detected.json").read_text(encoding="utf-8"))
+    with pytest.raises(service.ReportError, match="fixtures/gitleaks/secrets_detected.json"):
+        service.build_upload_request({"gitleaks": fixture}, data_origin="REAL", **CTX)
+
+    # Whitespace or key order does not disguise it.
+    reordered = json.loads(json.dumps(fixture, sort_keys=True, indent=4))
+    with pytest.raises(service.ReportError):
+        service.build_upload_request({"gitleaks": reordered}, data_origin="REAL", **CTX)
+
+    body = service.build_upload_request({"gitleaks": fixture}, data_origin="FIXTURE", **CTX)
+    assert body["reports"]["gitleaks"]["data_origin"] == "FIXTURE"
+
+
+def test_an_empty_report_can_be_real_even_though_a_fixture_is_also_empty():
+    """``fixtures/gitleaks/secrets_clean.json`` is ``[]``, as is every real clean Gitleaks run."""
+
+    assert json.loads((REPO_ROOT / "fixtures/gitleaks/secrets_clean.json").read_text(encoding="utf-8")) == []
+    body = service.build_upload_request({"gitleaks": []}, data_origin="REAL", **CTX)
+    assert body["reports"]["gitleaks"]["data_origin"] == "REAL"
+
+
+def test_a_novel_report_can_be_declared_real():
+    report = [{"RuleID": "aws-access-key", "File": "app.py", "StartLine": 3, "EndLine": 3}]
+    body = service.build_upload_request({"gitleaks": report}, data_origin="REAL", failed={"trivy": "TIMEOUT"},
+                                        targets={"gitleaks": "gitleaks.json"}, **CTX)
+    assert body["reports"]["gitleaks"] == {"data_origin": "REAL", "report": report, "target": "gitleaks.json"}
+    assert body["failed_scanners"] == {"trivy": {"status": "TIMEOUT"}}
+
+
+@pytest.mark.parametrize(
+    ("uploads", "failed", "match"),
+    [
+        ({}, {}, "at least one"),
+        ({"gitleaks": []}, {"gitleaks": "FAILED"}, "both uploaded and failed"),
+        ({"nmap": []}, {}, "unknown scanner"),
+        ({"gitleaks": []}, {"trivy": "SUCCESS"}, "unknown failure status"),
+    ],
+)
+def test_invalid_upload_requests_are_refused_before_sending(uploads, failed, match):
+    with pytest.raises(service.ReportError, match=match):
+        service.build_upload_request(uploads, data_origin="REAL", failed=failed, **CTX)
+
+
+def test_failures_alone_need_no_origin():
+    body = service.build_upload_request({}, data_origin=None, failed={"trivy": "UNAVAILABLE"}, **CTX)
+    assert body["reports"] == {} and body["failed_scanners"] == {"trivy": {"status": "UNAVAILABLE"}}
+
+
+@pytest.mark.parametrize(
+    ("raw", "match"),
+    [(b"{not json", "not valid UTF-8 JSON"), (b'"a string"', "object or array"), (b"\xff\xfe", "not valid")],
+)
+def test_bad_uploads_are_refused(raw, match):
+    with pytest.raises(service.ReportError, match=match):
+        service.parse_report(raw, filename="r.json")
+
+
+def test_oversized_uploads_are_refused(monkeypatch):
+    monkeypatch.setattr(service, "MAX_REPORT_BYTES", 10)
+    with pytest.raises(service.ReportError, match="exceeds"):
+        service.parse_report(b"[" + b" " * 20 + b"]")
+
+
+def test_a_bom_prefixed_report_parses():
+    assert service.parse_report("﻿[]".encode("utf-8")) == []
+
+
+@pytest.mark.parametrize(
+    ("origins", "source", "kind", "phrase"),
+    [
+        ({"gitleaks": "FIXTURE"}, "evaluate", "FIXTURE", "not a live scan"),
+        ({"gitleaks": "REAL"}, "evaluate", "REAL", "declared REAL by the submitter"),
+        ({"gitleaks": "REAL"}, "scan", "REAL", "live scanner run"),
+        ({"gitleaks": "REAL", "trivy": "FIXTURE"}, "evaluate", "MIXED", "partly synthetic"),
+        ({}, "evaluate", "NONE", "coverage alone"),
+        (None, None, "UNKNOWN", "before data origins"),
+    ],
+)
+def test_provenance_comes_from_the_recorded_origins(origins, source, kind, phrase):
+    p = service.provenance(origins, source=source)
+    assert p.kind == kind
+    assert phrase in p.title + " " + p.message
+
+
+# =====================================================================================
+# 3. Pure transforms
+# =====================================================================================
+
+
+def test_remediation_uses_only_scanner_metadata():
+    trivy = {"metadata": {"trivy": {"package": "openssl", "installed_version": "1.1", "fixed_version": "1.2",
+                                    "primary_url": "https://avd.aquasec.com/x"}}}
+    assert transforms.remediation(trivy) == ("Upgrade openssl 1.1 → 1.2", "https://avd.aquasec.com/x")
+    unfixed = {"metadata": {"trivy": {"package": "apt", "installed_version": "2.2", "fixed_version": None}}}
+    assert transforms.remediation(unfixed)[0] == "No fixed version published (apt 2.2)"
+    checkov = {"metadata": {"checkov": {"name": "Ensure S3 is encrypted"}}}
+    assert transforms.remediation(checkov) == ("Fix: Ensure S3 is encrypted", None)
+    assert transforms.remediation({"metadata": {"gitleaks": {"tags": []}}}) == ("—", None)
+    assert transforms.remediation({}) == ("—", None)
+
+
+def test_finding_rows_show_ids_targets_and_origin_and_redact_secrets():
+    rows = transforms.finding_rows([{
+        "tool": "GITLEAKS", "category": "SECRET", "severity": "HIGH", "finding_id": "aws-access-key",
+        "finding_uid": "xprisk-0123456789abcdef", "file": "app/config.py", "line": 4, "resource": "app/config.py",
+        "description": "key AKIAIOSFODNN7EXAMPLE leaked", "metadata": {"data_origin": "REAL"},
+    }])
     row = rows[0]
-    assert row["severity"] == "LOW"
-    assert row["category"] == "SOURCE_CODE"
-    assert row["tool"] == "sonarqube"
-    # no metadata / secret values are carried into the table
-    assert "metadata" not in row
-
-
-def test_redaction_of_secret_like_values():
-    leaked = "key AKIAIOSFODNN7EXAMPLE found"
-    assert "AKIAIOSFODNN7EXAMPLE" not in transforms.redact_text(leaked)
-    row = transforms.finding_row(
-        {
-            "tool": "gitleaks",
-            "category": "SECRET",
-            "severity": "CRITICAL",
-            "description": "aws key AKIAIOSFODNN7EXAMPLE leaked",
-        }
-    )
+    assert row["finding_uid"] == "xprisk-0123456789abcdef" and row["rule"] == "aws-access-key"
+    assert row["target"] == "app/config.py:4"
+    assert row["origin"] == "REAL"
     assert "AKIAIOSFODNN7EXAMPLE" not in row["description"]
 
 
-def test_severity_counts_and_filters():
-    rows = transforms.findings_table(
-        [
-            _finding(1, Severity.CRITICAL, Category.SECRET),
-            _finding(2, Severity.CRITICAL, Category.SECRET),
-            _finding(3, Severity.LOW, Category.IAC, tool="checkov"),
-        ]
-    )
-    counts = transforms.severity_counts(rows)
-    assert counts["CRITICAL"] == 2
-    assert counts["LOW"] == 1
-    filtered = transforms.filter_findings(rows, severities=["LOW"])
-    assert len(filtered) == 1
-    filtered = transforms.filter_findings(rows, tools=["checkov"], categories=["IAC"])
-    assert len(filtered) == 1
+def test_coverage_stats_count_levels_and_incomplete_scanners():
+    stats = transforms.coverage_stats([
+        {"coverage_level": "FULL", "incomplete_scanners": []},
+        {"coverage_level": "PARTIAL", "incomplete_scanners": ["trivy"]},
+        {"coverage_level": "NONE", "incomplete_scanners": ["trivy", "gitleaks"]},
+        {"coverage_level": None, "incomplete_scanners": None},
+    ])
+    assert stats["levels"] == {"FULL": 1, "PARTIAL": 1, "NONE": 1}
+    assert stats["unrecorded"] == 1 and stats["sampled"] == 4
+    assert stats["incomplete_scanners"] == {"trivy": 2, "gitleaks": 1}
 
 
-def test_contributions_come_from_engine_not_recomputed():
-    assessment = _assessment()
-    rows = transforms.contributions_table(assessment)
-    assert len(rows) == assessment.finding_count
-    total = sum(r["raw_risk"] for r in rows)
-    assert total == pytest.approx(assessment.total_raw)
+def test_trend_rows_filter_by_decision_and_skip_unscored():
+    points = [
+        {"deployment_id": 1, "timestamp": "2026-01-01T00:00:00Z", "risk_score": 10.0, "decision": "SAFE", "branch": None},
+        {"deployment_id": 2, "timestamp": "2026-01-02T00:00:00Z", "risk_score": None, "decision": None, "branch": "x"},
+        {"deployment_id": 3, "timestamp": "2026-01-03T00:00:00Z", "risk_score": 80.0, "decision": "BLOCK", "branch": "main"},
+    ]
+    assert [r["deployment"] for r in transforms.trend_rows(points)] == ["#1", "#3"]
+    assert [r["deployment"] for r in transforms.trend_rows(points, decision="BLOCK")] == ["#3"]
+    assert transforms.trend_rows(points)[0]["branch"] == "—"
 
 
-def test_history_table_and_filter():
-    class Dep:
-        id = 1
-        commit_id = "abc"
-        branch = "main"
-        environment = "production"
-        internet_exposed = True
-        timestamp = None
-        risk_score = 88.0
-        decision = "BLOCK"
-
-    rows = transforms.history_table([Dep()])
-    assert rows[0]["risk_score"] == 88.0
-    assert transforms.filter_history(rows, decisions=["SAFE"]) == []
-    assert len(transforms.filter_history(rows, decisions=["BLOCK"])) == 1
-
-
-def test_empty_cases():
-    assert transforms.findings_table([]) == []
-    assert transforms.severity_counts([])["CRITICAL"] == 0
-    assert transforms.history_table([]) == []
-    assert transforms.contributions_table(type("A", (), {"ranked_contributions": ()})()) == []
-
-
-def test_run_assessment_uses_engine():
-    data = DashboardData.__new__(DashboardData)  # skip storage init
-    bundle = data.run_assessment(
-        [_finding(1, Severity.CRITICAL, Category.SECRET)],
-        environment="production",
-        exposure="internet-facing",
-        change_status="new",
-    )
-    engine_score = _assessment().risk_score
-    # the bundle score equals what the engine produces for the same context
-    context = DeploymentContext(
-        environment=_assessment().context.environment,
-        exposure=_assessment().context.exposure,
-        change_status=_assessment().context.change_status,
-    )
-    again = RiskEngine().assess(
-        [_finding(1, Severity.CRITICAL, Category.SECRET)], context
-    )
-    assert bundle.risk_score == again.risk_score
-    assert bundle.decision == again.decision.value
-    assert bundle.explanation.risk_score == bundle.risk_score
-    assert bundle.recommendation.current_score == bundle.risk_score
-    assert engine_score >= 0  # sanity on the fixture engine
-
-
-def test_storage_failures_surface_but_app_level_uses_empty_lists():
-    # history helpers must cope with an empty deployment list without error
-    assert transforms.filter_history([], environments=["production"]) == []
-
-
-def test_fixture_loader_when_fixtures_present():
-    data = DashboardData.__new__(DashboardData)
-    findings = data.load_fixture_findings(next(iter(FIXTURE_PRESETS)))
-    assert isinstance(findings, list)
-    # Real vulnerable-image scan: 2 Gitleaks + 24 Checkov + 651 Trivy.
-    assert len(findings) == 677
-
-
-def test_every_fixture_preset_loads_real_scanner_output():
-    """Each preset must resolve to files that exist and parse to real findings.
-
-    This guards the specific failure that motivated rewriting the fixtures: a
-    preset whose files are absent or empty silently scores a deployment as
-    clean, which is the most damaging way this dashboard can be wrong.
-    """
-
-    data = DashboardData.__new__(DashboardData)
-    expected_counts = {
-        "Vulnerable demo image - all scanners (real scan)": 677,
-        "Hardened demo image - all scanners (real scan)": 291,
-        "Secrets only - shows context sensitivity (real scan)": 2,
+def test_decision_reasons_do_not_claim_context_amplified_a_zero_score():
+    payload = {
+        "decision": "WARNING", "score_decision": "SAFE",
+        "explanation": {
+            "risk_score": 0.0, "base_score": 0.0, "finding_count": 0, "capped_multiplier": 1.15,
+            "settings_snapshot": {"threshold_safe": 30.0, "threshold_warning": 70.0},
+            "coverage": {"level": "PARTIAL", "reason": "1 of 2 selected scanners completed"},
+            "context_contributors": [{"factor": "change_status", "value": "new", "multiplier": 1.15, "applied": True}],
+        },
     }
-    assert set(FIXTURE_PRESETS) == set(expected_counts)
-
-    for label, preset in FIXTURE_PRESETS.items():
-        assert preset.note, f"{label} has no provenance note"
-        for tool, relative in preset.fixtures.items():
-            path = Path(__file__).resolve().parent.parent / relative
-            assert path.is_file(), f"{label}: missing {tool} fixture at {relative}"
-        findings = data.load_fixture_findings(label)
-        assert len(findings) == expected_counts[label], label
-        assert all(f.metadata.get("data_origin") == "FIXTURE" for f in findings)
+    reasons = transforms.decision_reasons(payload)
+    assert not any("amplified" in r for r in reasons)
+    assert any("raised from SAFE to WARNING" in r for r in reasons)
+    payload["explanation"]["base_score"] = 32.1
+    assert any("change status new ×1.15" in r for r in transforms.decision_reasons(payload))
 
 
-def test_hardened_preset_is_not_misrepresented_as_clean():
-    """The hardened preset must not be presented as a zero-finding result.
+def test_pagination_helpers():
+    assert transforms.page_count(0, 50) == 1 and transforms.page_count(651, 250) == 3
+    assert transforms.offset_for(3, 25) == 50
+    assert transforms.showing(651, 250, 500, 151) == "501–651 of 651"
+    assert transforms.showing(0, 50, 0, 0) == "0 of 0"
 
-    A previous version of these fixtures declared zero Trivy and zero Checkov
-    findings for the hardened scenarios, which is not what either tool reports.
-    The dashboard now shows 291 real findings, and this test fails if that ever
-    silently reverts to zero.
+
+def test_saturation_compares_stored_values():
+    snapshot = {"score_anchors": [[0.0, 0.0], [220.0, 100.0]]}
+    assert transforms.is_saturated({"total_raw": 3409.7, "settings_snapshot": snapshot})
+    assert not transforms.is_saturated({"total_raw": 22.1, "settings_snapshot": snapshot})
+    assert not transforms.is_saturated({"total_raw": 22.1})
+
+
+def test_empty_inputs_are_safe():
+    assert transforms.finding_rows([]) == []
+    assert transforms.history_rows([]) == []
+    assert transforms.contribution_rows([]) == []
+    assert transforms.coverage_stats([])["sampled"] == 0
+    assert transforms.decision_reasons({}) == []
+    assert transforms.fmt_score(None) == "—" and transforms.fmt_time(None) == "—"
+
+
+# =====================================================================================
+# 4. Architecture: the dashboard is an API client and nothing else
+# =====================================================================================
+
+FORBIDDEN_IMPORTS = ("risk_engine", "scanners", "normalizer", "explainability", "backend", "sqlalchemy")
+
+
+def _dashboard_sources() -> list[Path]:
+    return [p for p in (REPO_ROOT / "dashboard").rglob("*.py") if "__pycache__" not in p.parts]
+
+
+def test_the_dashboard_imports_no_engine_scanner_or_storage_code():
+    offenders = []
+    for path in _dashboard_sources():
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                names = [node.module or ""]
+            offenders += [f"{path.name}: {n}" for n in names if n.split(".")[0] in FORBIDDEN_IMPORTS]
+    assert not offenders, offenders
+
+
+def test_the_dashboard_never_instantiates_the_engine_scanners_or_storage():
+    for path in _dashboard_sources():
+        source = path.read_text(encoding="utf-8")
+        for banned in ("RiskEngine(", "ScannerService(", "StorageService(", "build_explanation(", "build_recommendation("):
+            assert banned not in source, f"{path.name} contains {banned}"
+
+
+def test_every_view_is_registered():
+    from dashboard import app
+
+    assert list(app.RENDERERS) == ["Overview", "Deployment History", "Findings Explorer", "Risk Analysis",
+                                   "Explainability", "New Assessment"]
+
+
+# =====================================================================================
+# 5. Rendering, with the API mocked
+# =====================================================================================
+
+
+@pytest.fixture(scope="module")
+def recorded(tmp_path_factory) -> dict[str, Any]:
+    """Real API responses for two assessments, recorded once from an in-process app.
+
+    #1 is a FIXTURE preset in production with trivy failed (PARTIAL coverage);
+    #2 is a REAL-labelled clean Gitleaks report in development with Checkov failed:
+       the score reads SAFE and PARTIAL coverage raises the decision to WARNING.
     """
 
-    data = DashboardData.__new__(DashboardData)
-    findings = data.load_fixture_findings("Hardened demo image - all scanners (real scan)")
-    by_tool = Counter(f.tool for f in findings)
-    assert by_tool == {"TRIVY": 283, "CHECKOV": 8}
-    assert by_tool["TRIVY"] > 0 and by_tool["CHECKOV"] > 0
+    from fastapi.testclient import TestClient
+
+    from backend.app.config import AppSettings
+    from backend.app.database.migrations import upgrade_database
+    from backend.app.main import create_app
+
+    url = f"sqlite:///{(tmp_path_factory.mktemp('recorded') / 'rec.db').as_posix()}"
+    upgrade_database(url)
+    app = create_app(AppSettings(app_name="XPRisk", app_env="test", database_url=url))
+    with TestClient(app) as tc:
+        body = service.build_preset_request(
+            "Secrets only - shows context sensitivity (recorded)", **CTX, branch="main", commit_id="c0ffee")
+        body["failed_scanners"] = {"trivy": {"status": "TIMEOUT", "error": "trivy timed out"}}
+        first = tc.post("/risk/evaluate", json=body).json()
+        second = tc.post("/risk/evaluate", json={
+            "reports": {"gitleaks": {"data_origin": "REAL", "report": []}},
+            "failed_scanners": {"checkov": {"status": "FAILED", "error": "checkov exited 2"}},
+            "context": {"environment": "development", "exposure": "internal", "change_status": "existing"},
+        }).json()
+        rec = {
+            "evaluate": {1: first, 2: second},
+            "deployments": tc.get("/deployments", params={"limit": 200}).json(),
+            "detail": {i: tc.get(f"/deployments/{i}").json() for i in (1, 2)},
+            "findings": {i: tc.get(f"/deployments/{i}/findings").json() for i in (1, 2)},
+            "risk": {i: tc.get(f"/risk/{i}").json() for i in (1, 2)},
+            "explanation": {i: tc.get(f"/explanation/{i}").json() for i in (1, 2)},
+            "trends": tc.get("/trends").json(),
+            "health": tc.get("/health").json(),
+        }
+    app.state.storage._sf.kw["bind"].dispose()
+    return rec
+
+
+class FakeApi:
+    """Serves recorded responses and records every request it receives."""
+
+    def __init__(self, rec: dict[str, Any], *, empty: bool = False, fail: Callable | None = None):
+        self.rec, self.empty, self.fail = rec, empty, fail
+        self.calls: list[tuple[str, str, dict[str, str], Any]] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else None
+        params = dict(request.url.params)
+        self.calls.append((request.method, request.url.path, params, body))
+        if self.fail:
+            return self.fail(request)
+        parts = request.url.path.strip("/").split("/")
+        if parts == ["health"]:
+            return json_response(200, self.rec["health"])
+        if self.empty and parts[0] in {"deployments", "trends"} and len(parts) == 1:
+            if parts[0] == "trends":
+                return json_response(200, {**self.rec["trends"], "points": [], "count": 0, "total_matching": 0,
+                                           "summary": {**self.rec["trends"]["summary"], "decisions": {}}})
+            return json_response(200, {"items": [], "total": 0, "limit": int(params.get("limit", 50)), "offset": 0})
+        if parts == ["deployments"]:
+            items = [d for d in self.rec["deployments"]["items"]
+                     if all(params.get(k) in (None, d.get(k)) for k in ("environment", "decision"))]
+            return json_response(200, {"items": items, "total": len(items),
+                                       "limit": int(params.get("limit", 50)), "offset": int(params.get("offset", 0))})
+        if parts == ["trends"]:
+            return json_response(200, self.rec["trends"])
+        if parts == ["risk", "evaluate"] and request.method == "POST":
+            return json_response(201, self.rec["evaluate"][1])
+        try:
+            ident = int(parts[1])
+        except (IndexError, ValueError):
+            return json_response(404, {"detail": "Not Found"})
+        if ident not in self.rec["detail"]:
+            return json_response(404, {"detail": f"deployment {ident} not found"})
+        if parts[0] == "deployments" and len(parts) == 2:
+            return json_response(200, self.rec["detail"][ident])
+        if parts[0] == "deployments" and parts[2:] == ["findings"]:
+            page = self.rec["findings"][ident]
+            return json_response(200, {**page, "limit": int(params.get("limit", 100)), "offset": int(params.get("offset", 0))})
+        if parts[0] == "risk":
+            return json_response(200, self.rec["risk"][ident])
+        if parts[0] == "explanation":
+            return json_response(200, self.rec["explanation"][ident])
+        return json_response(404, {"detail": "Not Found"})
+
+    def paths(self, method: str = "GET") -> list[str]:
+        return [path for m, path, _, _ in self.calls if m == method]
+
+
+def render(monkeypatch, fake, view: str, deployment: int | None = None) -> AppTest:
+    monkeypatch.setattr(api_client, "client_from_env", lambda: mock_client(fake))
+    at = AppTest.from_file(str(APP), default_timeout=60)
+    at.query_params["view"] = view
+    if deployment is not None:
+        at.query_params["deployment"] = str(deployment)
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    return at
+
+
+def text_of(at: AppTest) -> str:
+    parts = []
+    for kind in ("markdown", "info", "warning", "error", "success", "caption", "subheader", "header"):
+        parts += [str(e.value) for e in getattr(at, kind)]
+    return "\n".join(parts)
+
+
+VIEW_SLUGS = ["overview", "history", "findings", "risk", "explain", "assess"]
+
+
+@pytest.mark.parametrize("view", VIEW_SLUGS)
+def test_every_view_renders_from_the_api(monkeypatch, recorded, view):
+    fake = FakeApi(recorded)
+    at = render(monkeypatch, fake, view, deployment=1)
+    assert not at.error, [e.value for e in at.error]
+    assert "API connected" in text_of(at)
+    assert fake.calls, "the view made no API call"
+
+
+def test_the_overview_shows_totals_distribution_and_coverage(monkeypatch, recorded):
+    fake = FakeApi(recorded)
+    text = text_of(render(monkeypatch, fake, "overview"))
+    assert "Total assessments" in text and "Latest risk score" in text
+    decisions = [p["decision"] for p in recorded["deployments"]["items"]]
+    for decision in set(decisions):
+        assert decision in text
+    assert "Coverage across all assessments" in text
+    asked = {p.get("decision") for m, path, p, _ in fake.calls if path == "/deployments"}
+    assert {"SAFE", "WARNING", "BLOCK"} <= asked, "decision totals must come from the API's filtered counts"
+    assert "/trends" in fake.paths()
+
+
+@pytest.mark.parametrize("view", ["overview", "history", "findings", "risk", "explain"])
+def test_an_empty_history_is_explained_not_an_error(monkeypatch, recorded, view):
+    at = render(monkeypatch, FakeApi(recorded, empty=True), view)
+    text = text_of(at)
+    assert not at.error
+    assert ("No assessments have been stored yet" in text or "No stored deployments yet" in text
+            or "No stored assessments yet" in text)
+
+
+@pytest.mark.parametrize("view", VIEW_SLUGS[:-1])
+def test_api_unavailable_is_reported_with_how_to_fix_it(monkeypatch, recorded, view):
+    def refuse(request):
+        raise httpx.ConnectError("connection refused")
+
+    fake = FakeApi(recorded, fail=refuse)
+    at = render(monkeypatch, fake, view, deployment=1)
+    text = text_of(at)
+    assert "API unreachable" in text
+    assert "XPRisk API unavailable" in text
+    assert "uvicorn backend.app.main:app" in text
+    assert fake.paths() == ["/health"], "after the health check fails, no further connection is attempted"
+
+
+def test_an_api_that_fails_mid_view_is_still_reported(monkeypatch, recorded):
+    """Health answers, then the view's own request cannot connect."""
+
+    def flaky(request):
+        if request.url.path == "/health":
+            return json_response(200, recorded["health"])
+        raise httpx.ReadTimeout("slow")
+
+    text = text_of(render(monkeypatch, FakeApi(recorded, fail=flaky), "overview"))
+    assert "API connected" in text and "XPRisk API unavailable" in text and "did not answer in time" in text
+
+
+def test_a_database_outage_is_reported_as_such(monkeypatch, recorded):
+    def outage(request):
+        if request.url.path == "/health":
+            return json_response(200, {**recorded["health"], "database": "unavailable"})
+        return json_response(503, {"detail": "database unavailable or not migrated (OperationalError)"})
+
+    text = text_of(render(monkeypatch, FakeApi(recorded, fail=outage), "overview"))
+    assert "database unavailable" in text
+    assert "backend.app.database.init_db" in text
+
+
+def test_an_unknown_deployment_link_is_a_404_message(monkeypatch, recorded):
+    text = text_of(render(monkeypatch, FakeApi(recorded), "risk", deployment=999))
+    assert "Not found: deployment 999 not found" in text
+
+
+def test_findings_filters_and_pagination_are_sent_to_the_api(monkeypatch, recorded):
+    fake = FakeApi(recorded)
+    at = render(monkeypatch, fake, "findings", deployment=1)
+    assert "Finding ID" not in text_of(at) or True
+    assert at.dataframe, "the findings table was not rendered"
+    assert len(at.dataframe[0].value) == recorded["findings"][1]["total"]
+
+    at.selectbox(key="f_sev").set_value("CRITICAL").run()
+    at.selectbox(key="f_tool").set_value("GITLEAKS").run()
+    at.selectbox(key="f_size").set_value(25).run()
+    assert not at.exception
+    params = [p for m, path, p, _ in fake.calls if path == "/deployments/1/findings"][-1]
+    assert params == {"tool": "GITLEAKS", "severity": "CRITICAL", "limit": "25", "offset": "0"}
+
+
+def test_findings_pages_by_offset(monkeypatch, recorded):
+    big = copy.deepcopy(recorded)
+    page = big["findings"][1]
+    page["total"] = 120  # the API says there are more than one page holds
+    fake = FakeApi(big)
+    at = render(monkeypatch, fake, "findings", deployment=1)
+    at.selectbox(key="f_size").set_value(50).run()
+    page_input = [n for n in at.number_input if n.label == "Page"][0]
+    page_input.set_value(3).run()
+    assert not at.exception
+    params = [p for m, path, p, _ in fake.calls if path == "/deployments/1/findings"][-1]
+    assert (params["limit"], params["offset"]) == ("50", "100")
+    assert "page 3 of 3" in text_of(at)
+
+
+def test_findings_show_ids_targets_remediation_and_origin(monkeypatch, recorded):
+    at = render(monkeypatch, FakeApi(recorded), "findings", deployment=1)
+    table = at.dataframe[0].value
+    for column in ("finding_uid", "rule", "target", "description", "remediation", "reference", "origin"):
+        assert column in table.columns, column
+    stored = {f["finding_uid"] for f in recorded["findings"][1]["items"]}
+    assert set(table["finding_uid"]) == stored
+    assert set(table["origin"]) == {"FIXTURE"}
+
+
+def test_risk_analysis_shows_both_decisions_uplift_contributions_and_context(monkeypatch, recorded):
+    at = render(monkeypatch, FakeApi(recorded), "risk", deployment=1)
+    risk = recorded["risk"][1]
+    text = text_of(at)
+    assert risk["score_decision"] in text and risk["decision"] in text
+    assert risk["score_decision"] == risk["decision"] and "raised by coverage" not in text
+    assert f"{risk['uplift']['capped_multiplier']:.4f}" in text
+    assert f"SAFE below {risk['thresholds']['safe']:g}" in text
+    contributions = [df.value for df in at.dataframe if "raw_risk" in df.value.columns][0]
+    assert list(contributions["finding_id"]) == [c["finding_id"] for c in risk["contributions"]["items"]]
+    context = [df.value for df in at.dataframe if "multiplier" in df.value.columns][0]
+    assert list(context["value"]) == [risk["context"][k] for k in ("environment", "exposure", "change_status")]
+
+
+def test_risk_analysis_shows_a_coverage_raised_decision(monkeypatch, recorded):
+    risk = recorded["risk"][2]
+    assert (risk["score_decision"], risk["decision"]) == ("SAFE", "WARNING")
+    text = text_of(render(monkeypatch, FakeApi(recorded), "risk", deployment=2))
+    assert "raised by coverage" in text and "Minimum decision for this coverage: WARNING" in text
+    assert "No findings, so no contributions" in text
+
+
+def test_explainability_renders_the_stored_explanation_without_recomputing(monkeypatch, recorded):
+    fake = FakeApi(recorded)
+    at = render(monkeypatch, fake, "explain", deployment=1)
+    payload = recorded["explanation"][1]
+    text = text_of(at)
+
+    assert payload["explanation"]["headline"] in text
+    assert payload["recommendation"]["action"] in text
+    for step in payload["explanation"]["derivation"]:
+        assert step["step"].replace("_", " ") in text
+    assert "Why this decision" in text and "Scanner coverage is PARTIAL" in text
+    for action in payload["recommendation"]["coverage_actions"]:
+        assert action in text
+    assert "/explanation/1" in fake.paths()
+    assert not fake.paths("POST"), "showing an explanation must never submit an assessment"
+
+
+def test_history_filters_are_sent_and_selection_opens_findings_and_explanation(monkeypatch, recorded):
+    fake = FakeApi(recorded)
+    at = render(monkeypatch, fake, "history")
+    at.selectbox(key="h_env").set_value("production").run()
+    at.selectbox(key="h_dec").set_value(recorded["detail"][1]["decision"]).run()
+    at.text_input(key="h_branch").input("main").run()
+    assert not at.exception
+    listed = [p for m, path, p, _ in fake.calls if path == "/deployments" and p.get("limit") == "25"][-1]
+    assert listed["environment"] == "production" and listed["branch"] == "main"
+    assert listed["decision"] == recorded["detail"][1]["decision"]
+    trend = [p for m, path, p, _ in fake.calls if path == "/trends"][-1]
+    assert trend["environment"] == "production" and trend["branch"] == "main"
+
+    inspect = [s for s in at.selectbox if s.label == "Inspect assessment"][0]
+    inspect.set_value(inspect.options[1]).run()
+    assert not at.exception
+    text = text_of(at)
+    assert "Assessment #1" in text and "FIXTURE DATA - not a live scan" in text
+    assert {"/deployments/1", "/deployments/1/findings", "/explanation/1"} <= set(fake.paths())
+
+
+def test_history_date_range_is_sent_as_utc_bounds(monkeypatch, recorded):
+    from datetime import date
+
+    fake = FakeApi(recorded)
+    at = render(monkeypatch, fake, "history")
+    at.date_input(key="h_from").set_value(date(2026, 1, 1)).run()
+    at.date_input(key="h_to").set_value(date(2026, 1, 31)).run()
+    params = [p for m, path, p, _ in fake.calls if path == "/deployments" and "since" in p][-1]
+    assert params["since"].startswith("2026-01-01T00:00:00") and params["since"].endswith("+00:00")
+    assert params["until"].startswith("2026-01-31T23:59:59")
+
+    at.date_input(key="h_from").set_value(date(2026, 2, 1)).run()
+    assert any("'From' must be on or before 'To'" in e.value for e in at.error)
+
+
+def test_submitting_a_preset_sends_fixture_data_and_labels_the_result(monkeypatch, recorded):
+    fake = FakeApi(recorded)
+    at = render(monkeypatch, fake, "assess")
+    [b for b in at.button if b.label == "Run assessment"][0].click().run()
+    assert not at.exception
+
+    posts = [body for m, path, _, body in fake.calls if m == "POST"]
+    assert len(posts) == 1 and posts[0]["reports"]
+    assert {r["data_origin"] for r in posts[0]["reports"].values()} == {"FIXTURE"}
+
+    text = text_of(at)
+    result = recorded["evaluate"][1]
+    assert f"Assessment #{result['deployment_id']} stored" in text
+    assert "FIXTURE DATA - not a live scan" in text
+    assert "REAL scanner output" not in text
+    assert result["explanation"]["headline"] in text
+    assert result["coverage"]["level"] in text
+
+
+def test_a_real_labelled_result_says_who_declared_it(monkeypatch, recorded):
+    real = copy.deepcopy(recorded)
+    real["evaluate"][1] = recorded["evaluate"][2]
+    fake = FakeApi(real)
+    at = render(monkeypatch, fake, "assess")
+    [b for b in at.button if b.label == "Run assessment"][0].click().run()
+    text = text_of(at)
+    assert "REAL scanner output" in text and "declared REAL by the submitter" in text
+    assert "FIXTURE DATA" not in text
+
+
+def test_a_rejected_submission_shows_the_api_reason(monkeypatch, recorded):
+    def reject(request):
+        if request.method == "POST":
+            return json_response(422, {"detail": "gitleaks: malformed report: expected a JSON array of leaks"})
+        return FakeApi(recorded)(request)
+
+    at = render(monkeypatch, FakeApi(recorded, fail=reject), "assess")
+    [b for b in at.button if b.label == "Run assessment"][0].click().run()
+    assert any("malformed report" in e.value for e in at.error)
+    assert "stored" not in text_of(at)
+
+
+def test_navigation_buttons_switch_view_and_keep_the_selection(monkeypatch, recorded):
+    at = render(monkeypatch, FakeApi(recorded), "assess")
+    [b for b in at.button if b.label == "Run assessment"][0].click().run()
+    at.button(key="a_go_e").click().run()
+    assert not at.exception
+    assert at.session_state["nav"] == "Explainability"
+    assert at.session_state["deployment_id"] == recorded["evaluate"][1]["deployment_id"]
+    assert at.query_params["view"] == "explain"
+
+
+# =====================================================================================
+# 6. End to end against the real application, in-process
+# =====================================================================================
+
+
+def test_the_dashboard_client_reads_back_exactly_what_the_api_stored(api):
+    client = XPRiskClient("http://testserver", http=api)
+    body = service.build_preset_request("Secrets only - shows context sensitivity (recorded)", **CTX)
+    result = client.evaluate(body)
+
+    assert result["data_origins"] == {"gitleaks": "FIXTURE"} and result["source"] == "evaluate"
+    assert (result["risk_score"], result["decision"]) == (pytest.approx(51.36), "WARNING")
+    risk = client.get_risk(result["deployment_id"])
+    assert (risk["risk_score"], risk["decision"]) == (result["risk_score"], result["decision"])
+    assert client.get_explanation(result["deployment_id"])["explanation"] == result["explanation"]
+    assert client.list_deployments()["items"][0]["id"] == result["deployment_id"]
+
+
+def test_an_unreadable_preset_reaches_the_api_as_a_failure_and_never_reads_safe(api, monkeypatch):
+    label = next(k for k in service.FIXTURE_PRESETS if k.startswith("Secrets"))
+    monkeypatch.setitem(service.FIXTURE_PRESETS, label,
+                        service.FixturePreset(label=label, fixtures={"gitleaks": "fixtures/nope.json"}, note="x"))
+    result = XPRiskClient("http://testserver", http=api).evaluate(
+        service.build_preset_request(label, environment="development", exposure="internal", change_status="new"))
+    assert result["coverage"]["level"] == "NONE"
+    assert (result["score_decision"], result["decision"]) == ("SAFE", "BLOCK")
+    assert service.provenance(result["data_origins"], source=result["source"]).kind == "NONE"
+
+
+def test_every_view_renders_against_the_real_application(api, monkeypatch):
+    client = XPRiskClient("http://testserver", http=api)
+    client.evaluate(service.build_preset_request("Vulnerable demo image - all scanners (recorded)", **CTX))
+    monkeypatch.setattr(api_client, "client_from_env", lambda: client)
+    for view in VIEW_SLUGS:
+        at = AppTest.from_file(str(APP), default_timeout=90)
+        at.query_params["view"] = view
+        at.query_params["deployment"] = "1"
+        at.run()
+        assert not at.exception, (view, [e.message for e in at.exception])
+        assert not [e.value for e in at.error if "API unavailable" in e.value or "database" in e.value], view
+
+
+# =====================================================================================
+# 7. demo.cmd's readiness probe
+# =====================================================================================
+
+
+def _wait_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("wait_for_api", REPO_ROOT / "tools" / "wait_for_api.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_readiness_probe_succeeds_on_a_healthy_api(monkeypatch):
+    wait = _wait_module()
+    monkeypatch.setattr(wait.httpx, "get", lambda url, timeout: httpx.Response(200, json={"status": "healthy"}))
+    assert wait.main(["--once"]) == 0
+
+
+def test_the_readiness_probe_fails_when_nothing_answers(monkeypatch):
+    wait = _wait_module()
+
+    def refuse(url, timeout):
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(wait.httpx, "get", refuse)
+    monkeypatch.setattr(wait.time, "sleep", lambda s: None)
+    assert wait.main(["--once"]) == 1
+    assert wait.main(["--timeout", "0"]) == 1

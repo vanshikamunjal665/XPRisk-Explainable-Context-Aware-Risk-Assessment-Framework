@@ -29,6 +29,10 @@ Modules
 ``engine.py``
     Orchestration: findings + context in, score + decision + a full
     contribution breakdown out.
+``coverage.py``
+    Scanner coverage: which selected scanners actually completed, and the
+    minimum decision that follows. Combined with the score band only at the
+    decision step; it never changes the score.
 
 The scoring pipeline
 --------------------

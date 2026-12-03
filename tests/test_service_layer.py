@@ -38,13 +38,13 @@ BACKEND_APP = REPO_ROOT / "backend" / "app"
 
 #: Services that exist. The documented-but-unbuilt five are listed in
 #: ``backend/app/services/__init__.py`` as "planned".
-EXPECTED_SERVICES = {"scan_service", "storage_service"}
+EXPECTED_SERVICES = {"scan_service", "storage_service", "deployment_service"}
 
-#: Routers that exist. Phase 13 owns the rest of the table.
-EXPECTED_ROUTERS = {"scan"}
+#: Routers that exist (Sprint 4 built the Phase 13 read and evaluate API).
+EXPECTED_ROUTERS = {"scan", "deployments", "risk", "explanations", "trends"}
 
 #: Schema modules that exist.
-EXPECTED_SCHEMAS = {"scan"}
+EXPECTED_SCHEMAS = {"scan", "common", "deployments", "risk", "explanations", "trends"}
 
 
 # -- what exists -------------------------------------------------------------
@@ -212,15 +212,17 @@ def test_the_dashboard_history_view_has_a_producer():
     than a missing producer.
     """
 
-    import dashboard.app as app_module
-
-    source = Path(app_module.__file__).read_text(encoding="utf-8")
-    assert "Deployment history" in source, (
+    source = (REPO_ROOT / "dashboard" / "app.py").read_text(encoding="utf-8")
+    assert "Deployment History" in source, (
         "the history view was removed; if that was deliberate, update README "
         "section 13 and section 18 together"
     )
+    # Sprint 3 (A7): the scan service writes through ``save_assessment``, which
+    # calls ``create_deployment``, ``save_findings`` and ``save_risk_factors``
+    # inside one transaction. ``test_the_write_path_is_now_reachable`` still
+    # requires a production caller for each of those three.
     assert _calls_method(Path(REPO_ROOT / "backend" / "app" / "services" / "scan_service.py"),
-                         "create_deployment")
+                         "save_assessment")
 
 
 # -- the layering rule still holds -------------------------------------------

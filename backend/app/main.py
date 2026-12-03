@@ -41,11 +41,37 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Any
 
-from fastapi import FastAPI, Request
+import logging
 
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
+
+from backend.app.api.deployments import router as deployments_router
+from backend.app.api.explanations import router as explanations_router
+from backend.app.api.risk import router as risk_router
 from backend.app.api.scan import router as scan_router
+from backend.app.api.trends import router as trends_router
 from backend.app.config import AppSettings, get_app_settings
-from backend.app.services.scan_service import ScanService
+from backend.app.dependencies import get_scan_service as _get_scan_service
+from backend.app.services.deployment_service import DeploymentNotFound, DeploymentService
+from backend.app.services.scan_service import (
+    PRODUCTION_ENVIRONMENTS,
+    FixtureAccessError,
+    MalformedReportError,
+    ScanService,
+)
+from backend.app.services.storage_service import IncompleteAssessmentRecord
+
+logger = logging.getLogger(__name__)
+
+#: Shown in OpenAPI and logged at startup in production. The API has no
+#: authentication; see docs/api.md, "Security".
+UNAUTHENTICATED_NOTICE = (
+    "This API has no authentication or authorisation. Run it only on a trusted "
+    "network or behind an authenticating reverse proxy; it must not be exposed "
+    "to the internet as-is."
+)
 
 
 @lru_cache(maxsize=1)
@@ -62,7 +88,9 @@ def _sqlalchemy_engine(database_url: str):
 
     from sqlalchemy import create_engine
 
-    return create_engine(database_url, pool_pre_ping=True)
+    from backend.app.database.database import normalize_database_url
+
+    return create_engine(normalize_database_url(database_url), pool_pre_ping=True)
 
 
 def _database_status(settings: AppSettings) -> str:
@@ -79,42 +107,83 @@ def _database_status(settings: AppSettings) -> str:
         return "unavailable"
 
 
-def get_scan_service(request: Request) -> ScanService:
-    """Resolve the :class:`ScanService` a request should use.
+# Re-exported for compatibility: ``backend.app.api.scan`` and older tests import
+# it from here. The providers live in :mod:`backend.app.dependencies`.
+get_scan_service = _get_scan_service
 
-    Stored on ``app.state`` at startup rather than constructed per request,
-    because ``ScanService`` builds a SQLAlchemy session factory and an engine;
-    creating those per request would open a connection pool each time.
 
-    Overridable in tests by assigning to ``app.state.scan_service``, which is how
-    ``tests/test_scan_endpoint.py`` points it at a temporary database without
-    mutating process-wide state.
+def _install_error_handlers(application: FastAPI) -> None:
+    """Map domain errors to HTTP statuses in one place.
+
+    Routers stay free of try/except for these, and every endpoint answers the
+    same failure the same way: ``{"detail": "..."}`` with a fixed status.
+    Database errors never leak the URL, the SQL or the driver message.
     """
 
-    service = getattr(request.app.state, "scan_service", None)
-    if service is None:
-        service = ScanService()
-        request.app.state.scan_service = service
-    return service
+    @application.exception_handler(DeploymentNotFound)
+    def _not_found(request: Request, exc: DeploymentNotFound) -> JSONResponse:
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+    @application.exception_handler(IncompleteAssessmentRecord)
+    def _incomplete(request: Request, exc: IncompleteAssessmentRecord) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+    @application.exception_handler(FixtureAccessError)
+    def _fixture(request: Request, exc: FixtureAccessError) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
+
+    @application.exception_handler(MalformedReportError)
+    def _malformed(request: Request, exc: MalformedReportError) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+    @application.exception_handler(Exception)
+    def _internal(request: Request, exc: Exception) -> JSONResponse:
+        # Same sanitised shape POST /scan has always used: the class name, never
+        # the message or traceback, which can carry paths or data.
+        logger.exception("unhandled error on %s %s", request.method, request.url.path)
+        return JSONResponse(status_code=500, content={"detail": f"internal error: {exc.__class__.__name__}"})
+
+    @application.exception_handler(SQLAlchemyError)
+    def _database(request: Request, exc: SQLAlchemyError) -> JSONResponse:
+        logger.error("database error on %s %s: %s", request.method, request.url.path, exc.__class__.__name__)
+        return JSONResponse(
+            status_code=503,
+            content={"detail": f"database unavailable or not migrated ({exc.__class__.__name__})"},
+        )
 
 
 def create_app(
     settings: AppSettings | None = None,
     *,
     scan_service: ScanService | None = None,
+    deployment_service: DeploymentService | None = None,
 ) -> FastAPI:
     """Build the ASGI application.
 
-    ``settings`` and ``scan_service`` are both injectable so tests can supply an
-    isolated configuration and an isolated database instead of mutating the
-    process environment.
+    ``settings``, ``scan_service`` and ``deployment_service`` are injectable so
+    tests can supply an isolated configuration and an isolated database instead
+    of mutating the process environment. An injected ``scan_service``'s storage
+    is also used by the read endpoints, so what one writes the other reads.
     """
 
     resolved = settings or get_app_settings()
-    application = FastAPI(title=resolved.app_name, version="0.1.0")
+    application = FastAPI(
+        title=resolved.app_name,
+        version="0.2.0",
+        description=(
+            "Explainable, context-aware deployment risk assessment.\n\n"
+            f"**Security:** {UNAUTHENTICATED_NOTICE}"
+        ),
+    )
+    application.state.settings = resolved
+    if resolved.app_env.strip().lower() in PRODUCTION_ENVIRONMENTS:
+        logger.warning("APP_ENV=%s: %s", resolved.app_env, UNAUTHENTICATED_NOTICE)
 
     if scan_service is not None:
         application.state.scan_service = scan_service
+    if deployment_service is not None:
+        application.state.deployment_service = deployment_service
+    _install_error_handlers(application)
 
     @application.get("/health")
     def health() -> dict[str, Any]:
@@ -126,6 +195,10 @@ def create_app(
         }
 
     application.include_router(scan_router)
+    application.include_router(risk_router)
+    application.include_router(deployments_router)
+    application.include_router(explanations_router)
+    application.include_router(trends_router)
     return application
 
 

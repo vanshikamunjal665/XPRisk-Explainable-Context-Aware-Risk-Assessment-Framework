@@ -35,7 +35,17 @@ from fastapi.testclient import TestClient
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 #: Paths README sections 12 and 17 tell a reader to open.
-DOCUMENTED_ROUTES = frozenset({"/health", "/scan"})
+DOCUMENTED_ROUTES = frozenset({
+    "/health",
+    "/scan",
+    "/deployments",
+    "/deployments/{deployment_id}",
+    "/deployments/{deployment_id}/findings",
+    "/risk/{deployment_id}",
+    "/risk/evaluate",
+    "/explanation/{deployment_id}",
+    "/trends",
+})
 
 #: FastAPI mounts these on every application whether or not they are wanted.
 FRAMEWORK_ROUTES = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
@@ -245,17 +255,18 @@ def test_interactive_docs_are_served(path):
     assert _client().get(path).status_code == 200
 
 
-@pytest.mark.parametrize(
-    "path",
-    ["/findings", "/risk", "/risk/evaluate", "/explanation", "/trends", "/deployments"],
-)
+@pytest.mark.parametrize("path", ["/findings", "/findings/1", "/risk", "/explanation"])
 def test_planned_but_unbuilt_routes_return_404(path):
-    """These appear in the router table in ``backend/app/api/__init__.py``.
+    """Routes in ``backend/app/api/__init__.py`` marked planned, or never designed.
 
-    They are Phase 13 work. Asserting the 404 keeps the gap explicit and makes
-    it impossible for a half-implemented endpoint to pass as done. ``/scan`` was
-    removed from this list when it was built — see
-    ``tests/test_scan_endpoint.py``.
+    Sprint 4 built the rest of Phase 13 (``tests/test_api_*.py``). A
+    cross-deployment ``GET /findings`` is still planned, and ``/risk`` and
+    ``/explanation`` exist only with an id. Asserting the 404 keeps the gap
+    explicit.
     """
 
     assert _client().get(path).status_code == 404
+
+
+def test_get_on_the_evaluate_route_is_405():
+    assert _client().get("/risk/evaluate").status_code == 405

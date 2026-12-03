@@ -24,9 +24,8 @@ never reach the risk engine or the database:
 * Secret *values* are never part of any schema. A finding may carry a redacted
   preview of a matched secret, never the secret itself.
 
-Only the fields the API actually needs are modelled. The remaining planned
-schemas (``DeploymentContext``, ``EvaluateRiskRequest``) belong to endpoints
-that do not exist yet and are not written speculatively.
+Only the fields the API actually needs are modelled. ``ScanResponse`` is also the
+response of ``POST /risk/evaluate`` (see :mod:`backend.app.schemas.risk`).
 """
 
 from __future__ import annotations
@@ -71,8 +70,9 @@ class ScanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     context: ScanContext = Field(default_factory=ScanContext)
-    branch: str = ""
-    commit_id: str | None = None
+    #: Bounded to the column widths, so PostgreSQL never rejects an insert.
+    branch: str = Field("", max_length=255)
+    commit_id: str | None = Field(None, max_length=255)
 
     gitleaks: bool = False
     trivy: bool = False
@@ -87,7 +87,9 @@ class ScanRequest(BaseModel):
 
     #: Replay recorded scanner output instead of executing a tool. Keyed by
     #: scanner name. This exists so the demonstration and the test suite are
-    #: reproducible; a production caller should leave it empty.
+    #: reproducible. Each path must resolve to a ``.json`` file inside the
+    #: repository's ``fixtures/`` directory, and fixtures are refused when
+    #: ``APP_ENV`` is production (see ``FixturePolicy``).
     fixtures: dict[ScannerName, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -145,7 +147,7 @@ class ScannerStatusReport(BaseModel):
 
 
 class ScanResponse(BaseModel):
-    """Result of ``POST /scan``.
+    """Result of ``POST /scan`` and ``POST /risk/evaluate``: one complete assessment.
 
     Includes the persisted ``deployment_id``, so the caller can read the stored
     result back and know the assessment is durable rather than transient.
@@ -155,7 +157,11 @@ class ScanResponse(BaseModel):
 
     deployment_id: int
     risk_score: float
+    #: Final decision: the more restrictive of ``score_decision`` and the
+    #: scanner-coverage floor. This is the value persisted on the deployment.
     decision: str
+    #: The band the risk score alone maps to.
+    score_decision: str
     base_score: float
     total_raw: float
     finding_count: int
@@ -164,5 +170,12 @@ class ScanResponse(BaseModel):
     errors: list[dict[str, Any]] = Field(default_factory=list)
     severity_breakdown: dict[str, int] = Field(default_factory=dict)
     category_breakdown: dict[str, int] = Field(default_factory=dict)
+    #: Scanner coverage: ``level`` (FULL / PARTIAL / NONE), ``floor``,
+    #: ``completed``, ``incomplete`` and the ``policy`` applied.
+    coverage: dict[str, Any] = Field(default_factory=dict)
     explanation: dict[str, Any] = Field(default_factory=dict)
     recommendation: dict[str, Any] = Field(default_factory=dict)
+    #: ``scan`` (``POST /scan``) or ``evaluate`` (``POST /risk/evaluate``).
+    source: str = "scan"
+    #: scanner -> ``REAL`` | ``FIXTURE`` for every scanner whose output was used.
+    data_origins: dict[str, str] = Field(default_factory=dict)

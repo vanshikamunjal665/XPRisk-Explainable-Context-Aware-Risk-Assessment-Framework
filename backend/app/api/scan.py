@@ -23,9 +23,13 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import SQLAlchemyError
 
+from backend.app.dependencies import get_scan_service
+from backend.app.schemas.common import ErrorResponse, outcome_payload
 from backend.app.schemas.scan import ScanRequest, ScanResponse
+from backend.app.services.scan_service import FixtureAccessError, ScanService
 
 logger = logging.getLogger(__name__)
 
@@ -33,60 +37,37 @@ router = APIRouter(tags=["scan"])
 
 
 def _serialize(outcome: object) -> dict:
-    """Flatten a :class:`ScanOutcome` into JSON-safe primitives.
+    """Flatten a :class:`ScanOutcome`; see :func:`backend.app.schemas.common.outcome_payload`."""
 
-    The explanation and recommendation are frozen dataclasses holding enums and
-    nested dataclasses, so they go through ``dataclasses.asdict`` rather than
-    ``str``: a stringified dataclass in an API response is unreadable to a client.
-    """
-
-    import dataclasses
-
-    def convert(value: object) -> object:
-        if dataclasses.is_dataclass(value) and not isinstance(value, type):
-            return dataclasses.asdict(value)
-        if isinstance(value, dict):
-            return {str(k): convert(v) for k, v in value.items()}
-        if isinstance(value, (list, tuple)):
-            return [convert(v) for v in value]
-        return value.value if hasattr(value, "value") else value
-
-    return {
-        "deployment_id": outcome.deployment_id,
-        "risk_score": outcome.risk_score,
-        "decision": outcome.decision,
-        "base_score": outcome.base_score,
-        "total_raw": outcome.total_raw,
-        "finding_count": outcome.finding_count,
-        "context": convert(outcome.context),
-        "statuses": convert(outcome.statuses),
-        "errors": convert(outcome.errors),
-        "severity_breakdown": convert(outcome.severity_breakdown),
-        "category_breakdown": convert(outcome.category_breakdown),
-        "explanation": convert(outcome.explanation),
-        "recommendation": convert(outcome.recommendation),
-    }
+    return outcome_payload(outcome)
 
 
 @router.post(
     "/scan",
     response_model=ScanResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={
+        403: {"model": ErrorResponse, "description": "Fixture replay is disabled in production"},
+        422: {"model": ErrorResponse, "description": "Invalid body, context or fixture path"},
+        500: {"model": ErrorResponse, "description": "Internal error (sanitised)"},
+        503: {"model": ErrorResponse, "description": "Database unavailable or not migrated"},
+    },
     summary="Run, score, explain and persist one deployment",
 )
-def create_scan(payload: ScanRequest, request: Request) -> ScanResponse:
+def create_scan(payload: ScanRequest, service: ScanService = Depends(get_scan_service)) -> ScanResponse:
     """Assess a deployment.
 
     Returns 201 with the persisted ``deployment_id`` so the caller can read the
     stored result back. A 4xx means the request was malformed; a scanner that
-    failed is *not* a 4xx and appears in ``statuses``.
+    failed is *not* a 4xx and appears in ``statuses``. A fixture path must
+    resolve inside the repository's ``fixtures/`` directory (422 otherwise), and
+    fixtures are refused outright when ``APP_ENV`` is production (403).
     """
 
-    from backend.app.main import get_scan_service
-
-    service = get_scan_service(request)
     try:
         outcome = service.assess(payload.to_scan_request())
+    except (FixtureAccessError, SQLAlchemyError):
+        raise  # mapped centrally: 403/422 for fixtures, 503 for the database
     except ValueError as exc:
         # An unrecognised context value reaching the engine. The schema should
         # have caught it; this branch exists so a future caller that bypasses the

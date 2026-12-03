@@ -1,674 +1,1631 @@
-[
-  {
-    "finding_set": "2 real secret findings",
-    "policy": "S (severity only)",
-    "context": "development/internal",
-    "risk_score": 25.0,
-    "decision": "SAFE"
-  },
-  {
-    "finding_set": "2 real secret findings",
-    "policy": "S (severity only)",
-    "context": "staging/internal",
-    "risk_score": 28.75,
-    "decision": "SAFE"
-  },
-  {
-    "finding_set": "2 real secret findings",
-    "policy": "S (severity only)",
-    "context": "production/internal",
-    "risk_score": 35.0,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "2 real secret findings",
-    "policy": "S (severity only)",
-    "context": "production/internet-facing",
-    "risk_score": 40.0,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "2 real secret findings",
-    "policy": "C (severity + category)",
-    "context": "development/internal",
-    "risk_score": 32.1,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "2 real secret findings",
-    "policy": "C (severity + category)",
-    "context": "staging/internal",
-    "risk_score": 36.915,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "2 real secret findings",
-    "policy": "C (severity + category)",
-    "context": "production/internal",
-    "risk_score": 44.94,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "2 real secret findings",
-    "policy": "C (severity + category)",
-    "context": "production/internet-facing",
-    "risk_score": 51.36,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "2 real secret findings",
-    "policy": "X (context-aware)",
-    "context": "development/internal",
-    "risk_score": 32.1,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "2 real secret findings",
-    "policy": "X (context-aware)",
-    "context": "staging/internal",
-    "risk_score": 36.915,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "2 real secret findings",
-    "policy": "X (context-aware)",
-    "context": "production/internal",
-    "risk_score": 44.94,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "2 real secret findings",
-    "policy": "X (context-aware)",
-    "context": "production/internet-facing",
-    "risk_score": 51.36,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "1 CRITICAL secret",
-    "policy": "S (severity only)",
-    "context": "development/internal",
-    "risk_score": 13.3333,
-    "decision": "SAFE"
-  },
-  {
-    "finding_set": "1 CRITICAL secret",
-    "policy": "S (severity only)",
-    "context": "staging/internal",
-    "risk_score": 15.3333,
-    "decision": "SAFE"
-  },
-  {
-    "finding_set": "1 CRITICAL secret",
-    "policy": "S (severity only)",
-    "context": "production/internal",
-    "risk_score": 18.6667,
-    "decision": "SAFE"
-  },
-  {
-    "finding_set": "1 CRITICAL secret",
-    "policy": "S (severity only)",
-    "context": "production/internet-facing",
-    "risk_score": 21.3333,
-    "decision": "SAFE"
-  },
-  {
-    "finding_set": "1 CRITICAL secret",
-    "policy": "C (severity + category)",
-    "context": "development/internal",
-    "risk_score": 18.3333,
-    "decision": "SAFE"
-  },
-  {
-    "finding_set": "1 CRITICAL secret",
-    "policy": "C (severity + category)",
-    "context": "staging/internal",
-    "risk_score": 21.0833,
-    "decision": "SAFE"
-  },
-  {
-    "finding_set": "1 CRITICAL secret",
-    "policy": "C (severity + category)",
-    "context": "production/internal",
-    "risk_score": 25.6667,
-    "decision": "SAFE"
-  },
-  {
-    "finding_set": "1 CRITICAL secret",
-    "policy": "C (severity + category)",
-    "context": "production/internet-facing",
-    "risk_score": 29.3333,
-    "decision": "SAFE"
-  },
-  {
-    "finding_set": "1 CRITICAL secret",
-    "policy": "X (context-aware)",
-    "context": "development/internal",
-    "risk_score": 18.3333,
-    "decision": "SAFE"
-  },
-  {
-    "finding_set": "1 CRITICAL secret",
-    "policy": "X (context-aware)",
-    "context": "staging/internal",
-    "risk_score": 21.0833,
-    "decision": "SAFE"
-  },
-  {
-    "finding_set": "1 CRITICAL secret",
-    "policy": "X (context-aware)",
-    "context": "production/internal",
-    "risk_score": 25.6667,
-    "decision": "SAFE"
-  },
-  {
-    "finding_set": "1 CRITICAL secret",
-    "policy": "X (context-aware)",
-    "context": "production/internet-facing",
-    "risk_score": 29.3333,
-    "decision": "SAFE"
-  },
-  {
-    "finding_set": "5 MEDIUM iac",
-    "policy": "S (severity only)",
-    "context": "development/internal",
-    "risk_score": 30.0,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "5 MEDIUM iac",
-    "policy": "S (severity only)",
-    "context": "staging/internal",
-    "risk_score": 34.5,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "5 MEDIUM iac",
-    "policy": "S (severity only)",
-    "context": "production/internal",
-    "risk_score": 42.0,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "5 MEDIUM iac",
-    "policy": "S (severity only)",
-    "context": "production/internet-facing",
-    "risk_score": 48.0,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "5 MEDIUM iac",
-    "policy": "C (severity + category)",
-    "context": "development/internal",
-    "risk_score": 32.0,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "5 MEDIUM iac",
-    "policy": "C (severity + category)",
-    "context": "staging/internal",
-    "risk_score": 36.8,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "5 MEDIUM iac",
-    "policy": "C (severity + category)",
-    "context": "production/internal",
-    "risk_score": 44.8,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "5 MEDIUM iac",
-    "policy": "C (severity + category)",
-    "context": "production/internet-facing",
-    "risk_score": 51.2,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "5 MEDIUM iac",
-    "policy": "X (context-aware)",
-    "context": "development/internal",
-    "risk_score": 32.0,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "5 MEDIUM iac",
-    "policy": "X (context-aware)",
-    "context": "staging/internal",
-    "risk_score": 36.8,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "5 MEDIUM iac",
-    "policy": "X (context-aware)",
-    "context": "production/internal",
-    "risk_score": 44.8,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "5 MEDIUM iac",
-    "policy": "X (context-aware)",
-    "context": "production/internet-facing",
-    "risk_score": 51.2,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "8 MEDIUM iac (clean)",
-    "policy": "S (severity only)",
-    "context": "development/internal",
-    "risk_score": 42.0,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "8 MEDIUM iac (clean)",
-    "policy": "S (severity only)",
-    "context": "staging/internal",
-    "risk_score": 48.3,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "8 MEDIUM iac (clean)",
-    "policy": "S (severity only)",
-    "context": "production/internal",
-    "risk_score": 58.8,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "8 MEDIUM iac (clean)",
-    "policy": "S (severity only)",
-    "context": "production/internet-facing",
-    "risk_score": 67.2,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "8 MEDIUM iac (clean)",
-    "policy": "C (severity + category)",
-    "context": "development/internal",
-    "risk_score": 45.2,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "8 MEDIUM iac (clean)",
-    "policy": "C (severity + category)",
-    "context": "staging/internal",
-    "risk_score": 51.98,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "8 MEDIUM iac (clean)",
-    "policy": "C (severity + category)",
-    "context": "production/internal",
-    "risk_score": 63.28,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "8 MEDIUM iac (clean)",
-    "policy": "C (severity + category)",
-    "context": "production/internet-facing",
-    "risk_score": 72.32,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "8 MEDIUM iac (clean)",
-    "policy": "X (context-aware)",
-    "context": "development/internal",
-    "risk_score": 45.2,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "8 MEDIUM iac (clean)",
-    "policy": "X (context-aware)",
-    "context": "staging/internal",
-    "risk_score": 51.98,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "8 MEDIUM iac (clean)",
-    "policy": "X (context-aware)",
-    "context": "production/internal",
-    "risk_score": 63.28,
-    "decision": "WARNING"
-  },
-  {
-    "finding_set": "8 MEDIUM iac (clean)",
-    "policy": "X (context-aware)",
-    "context": "production/internet-facing",
-    "risk_score": 72.32,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "24 MEDIUM iac (insecure)",
-    "policy": "S (severity only)",
-    "context": "development/internal",
-    "risk_score": 79.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "24 MEDIUM iac (insecure)",
-    "policy": "S (severity only)",
-    "context": "staging/internal",
-    "risk_score": 90.85,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "24 MEDIUM iac (insecure)",
-    "policy": "S (severity only)",
-    "context": "production/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "24 MEDIUM iac (insecure)",
-    "policy": "S (severity only)",
-    "context": "production/internet-facing",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "24 MEDIUM iac (insecure)",
-    "policy": "C (severity + category)",
-    "context": "development/internal",
-    "risk_score": 81.4,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "24 MEDIUM iac (insecure)",
-    "policy": "C (severity + category)",
-    "context": "staging/internal",
-    "risk_score": 93.61,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "24 MEDIUM iac (insecure)",
-    "policy": "C (severity + category)",
-    "context": "production/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "24 MEDIUM iac (insecure)",
-    "policy": "C (severity + category)",
-    "context": "production/internet-facing",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "24 MEDIUM iac (insecure)",
-    "policy": "X (context-aware)",
-    "context": "development/internal",
-    "risk_score": 81.4,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "24 MEDIUM iac (insecure)",
-    "policy": "X (context-aware)",
-    "context": "staging/internal",
-    "risk_score": 93.61,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "24 MEDIUM iac (insecure)",
-    "policy": "X (context-aware)",
-    "context": "production/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "24 MEDIUM iac (insecure)",
-    "policy": "X (context-aware)",
-    "context": "production/internet-facing",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "651 CRIT/HIGH/MED/LOW container",
-    "policy": "S (severity only)",
-    "context": "development/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "651 CRIT/HIGH/MED/LOW container",
-    "policy": "S (severity only)",
-    "context": "staging/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "651 CRIT/HIGH/MED/LOW container",
-    "policy": "S (severity only)",
-    "context": "production/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "651 CRIT/HIGH/MED/LOW container",
-    "policy": "S (severity only)",
-    "context": "production/internet-facing",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "651 CRIT/HIGH/MED/LOW container",
-    "policy": "C (severity + category)",
-    "context": "development/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "651 CRIT/HIGH/MED/LOW container",
-    "policy": "C (severity + category)",
-    "context": "staging/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "651 CRIT/HIGH/MED/LOW container",
-    "policy": "C (severity + category)",
-    "context": "production/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "651 CRIT/HIGH/MED/LOW container",
-    "policy": "C (severity + category)",
-    "context": "production/internet-facing",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "651 CRIT/HIGH/MED/LOW container",
-    "policy": "X (context-aware)",
-    "context": "development/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "651 CRIT/HIGH/MED/LOW container",
-    "policy": "X (context-aware)",
-    "context": "staging/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "651 CRIT/HIGH/MED/LOW container",
-    "policy": "X (context-aware)",
-    "context": "production/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "651 CRIT/HIGH/MED/LOW container",
-    "policy": "X (context-aware)",
-    "context": "production/internet-facing",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "283 CRIT/HIGH/MED/LOW container",
-    "policy": "S (severity only)",
-    "context": "development/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "283 CRIT/HIGH/MED/LOW container",
-    "policy": "S (severity only)",
-    "context": "staging/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "283 CRIT/HIGH/MED/LOW container",
-    "policy": "S (severity only)",
-    "context": "production/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "283 CRIT/HIGH/MED/LOW container",
-    "policy": "S (severity only)",
-    "context": "production/internet-facing",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "283 CRIT/HIGH/MED/LOW container",
-    "policy": "C (severity + category)",
-    "context": "development/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "283 CRIT/HIGH/MED/LOW container",
-    "policy": "C (severity + category)",
-    "context": "staging/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "283 CRIT/HIGH/MED/LOW container",
-    "policy": "C (severity + category)",
-    "context": "production/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "283 CRIT/HIGH/MED/LOW container",
-    "policy": "C (severity + category)",
-    "context": "production/internet-facing",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "283 CRIT/HIGH/MED/LOW container",
-    "policy": "X (context-aware)",
-    "context": "development/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "283 CRIT/HIGH/MED/LOW container",
-    "policy": "X (context-aware)",
-    "context": "staging/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "283 CRIT/HIGH/MED/LOW container",
-    "policy": "X (context-aware)",
-    "context": "production/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "283 CRIT/HIGH/MED/LOW container",
-    "policy": "X (context-aware)",
-    "context": "production/internet-facing",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "1 CRIT secret + 24 MEDIUM iac",
-    "policy": "S (severity only)",
-    "context": "development/internal",
-    "risk_score": 81.5,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "1 CRIT secret + 24 MEDIUM iac",
-    "policy": "S (severity only)",
-    "context": "staging/internal",
-    "risk_score": 93.725,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "1 CRIT secret + 24 MEDIUM iac",
-    "policy": "S (severity only)",
-    "context": "production/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "1 CRIT secret + 24 MEDIUM iac",
-    "policy": "S (severity only)",
-    "context": "production/internet-facing",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "1 CRIT secret + 24 MEDIUM iac",
-    "policy": "C (severity + category)",
-    "context": "development/internal",
-    "risk_score": 84.65,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "1 CRIT secret + 24 MEDIUM iac",
-    "policy": "C (severity + category)",
-    "context": "staging/internal",
-    "risk_score": 97.3475,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "1 CRIT secret + 24 MEDIUM iac",
-    "policy": "C (severity + category)",
-    "context": "production/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "1 CRIT secret + 24 MEDIUM iac",
-    "policy": "C (severity + category)",
-    "context": "production/internet-facing",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "1 CRIT secret + 24 MEDIUM iac",
-    "policy": "X (context-aware)",
-    "context": "development/internal",
-    "risk_score": 84.65,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "1 CRIT secret + 24 MEDIUM iac",
-    "policy": "X (context-aware)",
-    "context": "staging/internal",
-    "risk_score": 97.3475,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "1 CRIT secret + 24 MEDIUM iac",
-    "policy": "X (context-aware)",
-    "context": "production/internal",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
-  },
-  {
-    "finding_set": "1 CRIT secret + 24 MEDIUM iac",
-    "policy": "X (context-aware)",
-    "context": "production/internet-facing",
-    "risk_score": 100.0,
-    "decision": "BLOCK"
+{
+  "report_version": 2,
+  "generated_by": "xprisk_comparative.py",
+  "thresholds": {
+    "safe": 30.0,
+    "warning": 70.0
+  },
+  "policies": [
+    {
+      "key": "S",
+      "name": "Severity-only score",
+      "description": "Severity weights through the production curve and thresholds; category and every context multiplier fixed at 1.0.",
+      "uses_category": false,
+      "uses_context": false,
+      "produces_score": true
+    },
+    {
+      "key": "C",
+      "name": "Severity x category score (context-neutral)",
+      "description": "Production severity weights and category multipliers; environment, exposure and change multipliers fixed at 1.0.",
+      "uses_category": true,
+      "uses_context": false,
+      "produces_score": true
+    },
+    {
+      "key": "X",
+      "name": "XPRisk context-aware score (production default)",
+      "description": "DEFAULT_RISK_SETTINGS, exactly as the API and dashboard score.",
+      "uses_category": true,
+      "uses_context": true,
+      "produces_score": true
+    },
+    {
+      "key": "G",
+      "name": "Severity gate (any CRITICAL blocks)",
+      "description": "BLOCK if any finding is CRITICAL, otherwise SAFE. No score.",
+      "uses_category": false,
+      "uses_context": false,
+      "produces_score": false
+    }
+  ],
+  "unavailable_baselines": [
+    {
+      "key": "V",
+      "name": "Maximum-CVSS baseline",
+      "cvss_data_available": false,
+      "reason": "Not run. The committed Trivy fixtures carry no CVSS data (tools/regenerate_trivy_fixtures.py omits the field) and the finding sets are severity counts, so any CVSS score would be invented."
+    }
+  ],
+  "contexts": {
+    "development/internal": {
+      "environment": "development",
+      "exposure": "internal",
+      "change_status": "existing"
+    },
+    "staging/internal": {
+      "environment": "staging",
+      "exposure": "internal",
+      "change_status": "existing"
+    },
+    "production/internal": {
+      "environment": "production",
+      "exposure": "internal",
+      "change_status": "existing"
+    },
+    "production/internet-facing": {
+      "environment": "production",
+      "exposure": "internet-facing",
+      "change_status": "new"
+    }
+  },
+  "finding_sets": {
+    "2 real secret findings": {
+      "count": 2,
+      "has_critical": true,
+      "severities": {
+        "CRITICAL": 1,
+        "HIGH": 1
+      },
+      "categories": {
+        "SECRET": 2
+      }
+    },
+    "1 CRITICAL secret": {
+      "count": 1,
+      "has_critical": true,
+      "severities": {
+        "CRITICAL": 1
+      },
+      "categories": {
+        "SECRET": 1
+      }
+    },
+    "5 MEDIUM iac": {
+      "count": 5,
+      "has_critical": false,
+      "severities": {
+        "MEDIUM": 5
+      },
+      "categories": {
+        "IAC": 5
+      }
+    },
+    "6 MEDIUM iac": {
+      "count": 6,
+      "has_critical": false,
+      "severities": {
+        "MEDIUM": 6
+      },
+      "categories": {
+        "IAC": 6
+      }
+    },
+    "8 MEDIUM iac (clean)": {
+      "count": 8,
+      "has_critical": false,
+      "severities": {
+        "MEDIUM": 8
+      },
+      "categories": {
+        "IAC": 8
+      }
+    },
+    "24 MEDIUM iac (insecure)": {
+      "count": 24,
+      "has_critical": false,
+      "severities": {
+        "MEDIUM": 24
+      },
+      "categories": {
+        "IAC": 24
+      }
+    },
+    "651 CRIT/HIGH/MED/LOW container": {
+      "count": 651,
+      "has_critical": true,
+      "severities": {
+        "CRITICAL": 31,
+        "HIGH": 174,
+        "INFO": 10,
+        "LOW": 179,
+        "MEDIUM": 257
+      },
+      "categories": {
+        "CONTAINER": 651
+      }
+    },
+    "283 CRIT/HIGH/MED/LOW container": {
+      "count": 283,
+      "has_critical": true,
+      "severities": {
+        "CRITICAL": 5,
+        "HIGH": 58,
+        "INFO": 1,
+        "LOW": 101,
+        "MEDIUM": 118
+      },
+      "categories": {
+        "CONTAINER": 283
+      }
+    },
+    "1 CRIT secret + 24 MEDIUM iac": {
+      "count": 25,
+      "has_critical": true,
+      "severities": {
+        "CRITICAL": 1,
+        "MEDIUM": 24
+      },
+      "categories": {
+        "IAC": 24,
+        "SECRET": 1
+      }
+    }
+  },
+  "rows": [
+    {
+      "finding_set": "2 real secret findings",
+      "context": "development/internal",
+      "policy": "S",
+      "risk_score": 25.0,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "2 real secret findings",
+      "context": "development/internal",
+      "policy": "C",
+      "risk_score": 32.1,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "2 real secret findings",
+      "context": "development/internal",
+      "policy": "X",
+      "risk_score": 32.1,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "2 real secret findings",
+      "context": "development/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "2 real secret findings",
+      "context": "staging/internal",
+      "policy": "S",
+      "risk_score": 25.0,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "2 real secret findings",
+      "context": "staging/internal",
+      "policy": "C",
+      "risk_score": 32.1,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "2 real secret findings",
+      "context": "staging/internal",
+      "policy": "X",
+      "risk_score": 36.915,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "2 real secret findings",
+      "context": "staging/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "2 real secret findings",
+      "context": "production/internal",
+      "policy": "S",
+      "risk_score": 25.0,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "2 real secret findings",
+      "context": "production/internal",
+      "policy": "C",
+      "risk_score": 32.1,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "2 real secret findings",
+      "context": "production/internal",
+      "policy": "X",
+      "risk_score": 44.94,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "2 real secret findings",
+      "context": "production/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "2 real secret findings",
+      "context": "production/internet-facing",
+      "policy": "S",
+      "risk_score": 25.0,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "2 real secret findings",
+      "context": "production/internet-facing",
+      "policy": "C",
+      "risk_score": 32.1,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "2 real secret findings",
+      "context": "production/internet-facing",
+      "policy": "X",
+      "risk_score": 51.36,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "2 real secret findings",
+      "context": "production/internet-facing",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRITICAL secret",
+      "context": "development/internal",
+      "policy": "S",
+      "risk_score": 13.3333,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "1 CRITICAL secret",
+      "context": "development/internal",
+      "policy": "C",
+      "risk_score": 18.3333,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "1 CRITICAL secret",
+      "context": "development/internal",
+      "policy": "X",
+      "risk_score": 18.3333,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "1 CRITICAL secret",
+      "context": "development/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRITICAL secret",
+      "context": "staging/internal",
+      "policy": "S",
+      "risk_score": 13.3333,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "1 CRITICAL secret",
+      "context": "staging/internal",
+      "policy": "C",
+      "risk_score": 18.3333,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "1 CRITICAL secret",
+      "context": "staging/internal",
+      "policy": "X",
+      "risk_score": 21.0833,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "1 CRITICAL secret",
+      "context": "staging/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRITICAL secret",
+      "context": "production/internal",
+      "policy": "S",
+      "risk_score": 13.3333,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "1 CRITICAL secret",
+      "context": "production/internal",
+      "policy": "C",
+      "risk_score": 18.3333,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "1 CRITICAL secret",
+      "context": "production/internal",
+      "policy": "X",
+      "risk_score": 25.6667,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "1 CRITICAL secret",
+      "context": "production/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRITICAL secret",
+      "context": "production/internet-facing",
+      "policy": "S",
+      "risk_score": 13.3333,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "1 CRITICAL secret",
+      "context": "production/internet-facing",
+      "policy": "C",
+      "risk_score": 18.3333,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "1 CRITICAL secret",
+      "context": "production/internet-facing",
+      "policy": "X",
+      "risk_score": 29.3333,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "1 CRITICAL secret",
+      "context": "production/internet-facing",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "5 MEDIUM iac",
+      "context": "development/internal",
+      "policy": "S",
+      "risk_score": 30.0,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "5 MEDIUM iac",
+      "context": "development/internal",
+      "policy": "C",
+      "risk_score": 32.0,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "5 MEDIUM iac",
+      "context": "development/internal",
+      "policy": "X",
+      "risk_score": 32.0,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "5 MEDIUM iac",
+      "context": "development/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "5 MEDIUM iac",
+      "context": "staging/internal",
+      "policy": "S",
+      "risk_score": 30.0,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "5 MEDIUM iac",
+      "context": "staging/internal",
+      "policy": "C",
+      "risk_score": 32.0,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "5 MEDIUM iac",
+      "context": "staging/internal",
+      "policy": "X",
+      "risk_score": 36.8,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "5 MEDIUM iac",
+      "context": "staging/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "5 MEDIUM iac",
+      "context": "production/internal",
+      "policy": "S",
+      "risk_score": 30.0,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "5 MEDIUM iac",
+      "context": "production/internal",
+      "policy": "C",
+      "risk_score": 32.0,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "5 MEDIUM iac",
+      "context": "production/internal",
+      "policy": "X",
+      "risk_score": 44.8,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "5 MEDIUM iac",
+      "context": "production/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "5 MEDIUM iac",
+      "context": "production/internet-facing",
+      "policy": "S",
+      "risk_score": 30.0,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "5 MEDIUM iac",
+      "context": "production/internet-facing",
+      "policy": "C",
+      "risk_score": 32.0,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "5 MEDIUM iac",
+      "context": "production/internet-facing",
+      "policy": "X",
+      "risk_score": 51.2,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "5 MEDIUM iac",
+      "context": "production/internet-facing",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "6 MEDIUM iac",
+      "context": "development/internal",
+      "policy": "S",
+      "risk_score": 34.0,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "6 MEDIUM iac",
+      "context": "development/internal",
+      "policy": "C",
+      "risk_score": 36.4,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "6 MEDIUM iac",
+      "context": "development/internal",
+      "policy": "X",
+      "risk_score": 36.4,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "6 MEDIUM iac",
+      "context": "development/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "6 MEDIUM iac",
+      "context": "staging/internal",
+      "policy": "S",
+      "risk_score": 34.0,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "6 MEDIUM iac",
+      "context": "staging/internal",
+      "policy": "C",
+      "risk_score": 36.4,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "6 MEDIUM iac",
+      "context": "staging/internal",
+      "policy": "X",
+      "risk_score": 41.86,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "6 MEDIUM iac",
+      "context": "staging/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "6 MEDIUM iac",
+      "context": "production/internal",
+      "policy": "S",
+      "risk_score": 34.0,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "6 MEDIUM iac",
+      "context": "production/internal",
+      "policy": "C",
+      "risk_score": 36.4,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "6 MEDIUM iac",
+      "context": "production/internal",
+      "policy": "X",
+      "risk_score": 50.96,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "6 MEDIUM iac",
+      "context": "production/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "6 MEDIUM iac",
+      "context": "production/internet-facing",
+      "policy": "S",
+      "risk_score": 34.0,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "6 MEDIUM iac",
+      "context": "production/internet-facing",
+      "policy": "C",
+      "risk_score": 36.4,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "6 MEDIUM iac",
+      "context": "production/internet-facing",
+      "policy": "X",
+      "risk_score": 58.24,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "6 MEDIUM iac",
+      "context": "production/internet-facing",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "8 MEDIUM iac (clean)",
+      "context": "development/internal",
+      "policy": "S",
+      "risk_score": 42.0,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "8 MEDIUM iac (clean)",
+      "context": "development/internal",
+      "policy": "C",
+      "risk_score": 45.2,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "8 MEDIUM iac (clean)",
+      "context": "development/internal",
+      "policy": "X",
+      "risk_score": 45.2,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "8 MEDIUM iac (clean)",
+      "context": "development/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "8 MEDIUM iac (clean)",
+      "context": "staging/internal",
+      "policy": "S",
+      "risk_score": 42.0,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "8 MEDIUM iac (clean)",
+      "context": "staging/internal",
+      "policy": "C",
+      "risk_score": 45.2,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "8 MEDIUM iac (clean)",
+      "context": "staging/internal",
+      "policy": "X",
+      "risk_score": 51.98,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "8 MEDIUM iac (clean)",
+      "context": "staging/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "8 MEDIUM iac (clean)",
+      "context": "production/internal",
+      "policy": "S",
+      "risk_score": 42.0,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "8 MEDIUM iac (clean)",
+      "context": "production/internal",
+      "policy": "C",
+      "risk_score": 45.2,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "8 MEDIUM iac (clean)",
+      "context": "production/internal",
+      "policy": "X",
+      "risk_score": 63.28,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "8 MEDIUM iac (clean)",
+      "context": "production/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "8 MEDIUM iac (clean)",
+      "context": "production/internet-facing",
+      "policy": "S",
+      "risk_score": 42.0,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "8 MEDIUM iac (clean)",
+      "context": "production/internet-facing",
+      "policy": "C",
+      "risk_score": 45.2,
+      "decision": "WARNING"
+    },
+    {
+      "finding_set": "8 MEDIUM iac (clean)",
+      "context": "production/internet-facing",
+      "policy": "X",
+      "risk_score": 72.32,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "8 MEDIUM iac (clean)",
+      "context": "production/internet-facing",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "24 MEDIUM iac (insecure)",
+      "context": "development/internal",
+      "policy": "S",
+      "risk_score": 79.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "24 MEDIUM iac (insecure)",
+      "context": "development/internal",
+      "policy": "C",
+      "risk_score": 81.4,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "24 MEDIUM iac (insecure)",
+      "context": "development/internal",
+      "policy": "X",
+      "risk_score": 81.4,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "24 MEDIUM iac (insecure)",
+      "context": "development/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "24 MEDIUM iac (insecure)",
+      "context": "staging/internal",
+      "policy": "S",
+      "risk_score": 79.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "24 MEDIUM iac (insecure)",
+      "context": "staging/internal",
+      "policy": "C",
+      "risk_score": 81.4,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "24 MEDIUM iac (insecure)",
+      "context": "staging/internal",
+      "policy": "X",
+      "risk_score": 93.61,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "24 MEDIUM iac (insecure)",
+      "context": "staging/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "24 MEDIUM iac (insecure)",
+      "context": "production/internal",
+      "policy": "S",
+      "risk_score": 79.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "24 MEDIUM iac (insecure)",
+      "context": "production/internal",
+      "policy": "C",
+      "risk_score": 81.4,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "24 MEDIUM iac (insecure)",
+      "context": "production/internal",
+      "policy": "X",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "24 MEDIUM iac (insecure)",
+      "context": "production/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "24 MEDIUM iac (insecure)",
+      "context": "production/internet-facing",
+      "policy": "S",
+      "risk_score": 79.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "24 MEDIUM iac (insecure)",
+      "context": "production/internet-facing",
+      "policy": "C",
+      "risk_score": 81.4,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "24 MEDIUM iac (insecure)",
+      "context": "production/internet-facing",
+      "policy": "X",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "24 MEDIUM iac (insecure)",
+      "context": "production/internet-facing",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "SAFE"
+    },
+    {
+      "finding_set": "651 CRIT/HIGH/MED/LOW container",
+      "context": "development/internal",
+      "policy": "S",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "651 CRIT/HIGH/MED/LOW container",
+      "context": "development/internal",
+      "policy": "C",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "651 CRIT/HIGH/MED/LOW container",
+      "context": "development/internal",
+      "policy": "X",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "651 CRIT/HIGH/MED/LOW container",
+      "context": "development/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "651 CRIT/HIGH/MED/LOW container",
+      "context": "staging/internal",
+      "policy": "S",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "651 CRIT/HIGH/MED/LOW container",
+      "context": "staging/internal",
+      "policy": "C",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "651 CRIT/HIGH/MED/LOW container",
+      "context": "staging/internal",
+      "policy": "X",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "651 CRIT/HIGH/MED/LOW container",
+      "context": "staging/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "651 CRIT/HIGH/MED/LOW container",
+      "context": "production/internal",
+      "policy": "S",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "651 CRIT/HIGH/MED/LOW container",
+      "context": "production/internal",
+      "policy": "C",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "651 CRIT/HIGH/MED/LOW container",
+      "context": "production/internal",
+      "policy": "X",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "651 CRIT/HIGH/MED/LOW container",
+      "context": "production/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "651 CRIT/HIGH/MED/LOW container",
+      "context": "production/internet-facing",
+      "policy": "S",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "651 CRIT/HIGH/MED/LOW container",
+      "context": "production/internet-facing",
+      "policy": "C",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "651 CRIT/HIGH/MED/LOW container",
+      "context": "production/internet-facing",
+      "policy": "X",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "651 CRIT/HIGH/MED/LOW container",
+      "context": "production/internet-facing",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "283 CRIT/HIGH/MED/LOW container",
+      "context": "development/internal",
+      "policy": "S",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "283 CRIT/HIGH/MED/LOW container",
+      "context": "development/internal",
+      "policy": "C",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "283 CRIT/HIGH/MED/LOW container",
+      "context": "development/internal",
+      "policy": "X",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "283 CRIT/HIGH/MED/LOW container",
+      "context": "development/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "283 CRIT/HIGH/MED/LOW container",
+      "context": "staging/internal",
+      "policy": "S",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "283 CRIT/HIGH/MED/LOW container",
+      "context": "staging/internal",
+      "policy": "C",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "283 CRIT/HIGH/MED/LOW container",
+      "context": "staging/internal",
+      "policy": "X",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "283 CRIT/HIGH/MED/LOW container",
+      "context": "staging/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "283 CRIT/HIGH/MED/LOW container",
+      "context": "production/internal",
+      "policy": "S",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "283 CRIT/HIGH/MED/LOW container",
+      "context": "production/internal",
+      "policy": "C",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "283 CRIT/HIGH/MED/LOW container",
+      "context": "production/internal",
+      "policy": "X",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "283 CRIT/HIGH/MED/LOW container",
+      "context": "production/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "283 CRIT/HIGH/MED/LOW container",
+      "context": "production/internet-facing",
+      "policy": "S",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "283 CRIT/HIGH/MED/LOW container",
+      "context": "production/internet-facing",
+      "policy": "C",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "283 CRIT/HIGH/MED/LOW container",
+      "context": "production/internet-facing",
+      "policy": "X",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "283 CRIT/HIGH/MED/LOW container",
+      "context": "production/internet-facing",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRIT secret + 24 MEDIUM iac",
+      "context": "development/internal",
+      "policy": "S",
+      "risk_score": 81.5,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRIT secret + 24 MEDIUM iac",
+      "context": "development/internal",
+      "policy": "C",
+      "risk_score": 84.65,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRIT secret + 24 MEDIUM iac",
+      "context": "development/internal",
+      "policy": "X",
+      "risk_score": 84.65,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRIT secret + 24 MEDIUM iac",
+      "context": "development/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRIT secret + 24 MEDIUM iac",
+      "context": "staging/internal",
+      "policy": "S",
+      "risk_score": 81.5,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRIT secret + 24 MEDIUM iac",
+      "context": "staging/internal",
+      "policy": "C",
+      "risk_score": 84.65,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRIT secret + 24 MEDIUM iac",
+      "context": "staging/internal",
+      "policy": "X",
+      "risk_score": 97.3475,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRIT secret + 24 MEDIUM iac",
+      "context": "staging/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRIT secret + 24 MEDIUM iac",
+      "context": "production/internal",
+      "policy": "S",
+      "risk_score": 81.5,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRIT secret + 24 MEDIUM iac",
+      "context": "production/internal",
+      "policy": "C",
+      "risk_score": 84.65,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRIT secret + 24 MEDIUM iac",
+      "context": "production/internal",
+      "policy": "X",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRIT secret + 24 MEDIUM iac",
+      "context": "production/internal",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRIT secret + 24 MEDIUM iac",
+      "context": "production/internet-facing",
+      "policy": "S",
+      "risk_score": 81.5,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRIT secret + 24 MEDIUM iac",
+      "context": "production/internet-facing",
+      "policy": "C",
+      "risk_score": 84.65,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRIT secret + 24 MEDIUM iac",
+      "context": "production/internet-facing",
+      "policy": "X",
+      "risk_score": 100.0,
+      "decision": "BLOCK"
+    },
+    {
+      "finding_set": "1 CRIT secret + 24 MEDIUM iac",
+      "context": "production/internet-facing",
+      "policy": "G",
+      "risk_score": null,
+      "decision": "BLOCK"
+    }
+  ],
+  "metrics": {
+    "per_policy": {
+      "S": {
+        "sets_whose_score_varies_with_context": [],
+        "sets_whose_decision_varies_with_context": [],
+        "saturated_rows": 8,
+        "critical_present_but_safe_rows": 8,
+        "rows": 36,
+        "decision_counts": {
+          "BLOCK": 16,
+          "SAFE": 8,
+          "WARNING": 12
+        }
+      },
+      "C": {
+        "sets_whose_score_varies_with_context": [],
+        "sets_whose_decision_varies_with_context": [],
+        "saturated_rows": 8,
+        "critical_present_but_safe_rows": 4,
+        "rows": 36,
+        "decision_counts": {
+          "BLOCK": 16,
+          "SAFE": 4,
+          "WARNING": 16
+        }
+      },
+      "X": {
+        "sets_whose_score_varies_with_context": [
+          "2 real secret findings",
+          "1 CRITICAL secret",
+          "5 MEDIUM iac",
+          "6 MEDIUM iac",
+          "8 MEDIUM iac (clean)",
+          "24 MEDIUM iac (insecure)",
+          "1 CRIT secret + 24 MEDIUM iac"
+        ],
+        "sets_whose_decision_varies_with_context": [
+          "8 MEDIUM iac (clean)"
+        ],
+        "saturated_rows": 12,
+        "critical_present_but_safe_rows": 4,
+        "rows": 36,
+        "decision_counts": {
+          "BLOCK": 17,
+          "SAFE": 4,
+          "WARNING": 15
+        }
+      },
+      "G": {
+        "sets_whose_score_varies_with_context": [],
+        "sets_whose_decision_varies_with_context": [],
+        "saturated_rows": null,
+        "critical_present_but_safe_rows": 0,
+        "rows": 36,
+        "decision_counts": {
+          "BLOCK": 20,
+          "SAFE": 16
+        }
+      }
+    },
+    "decision_agreement": {
+      "S-C": {
+        "agree": 32,
+        "total": 36
+      },
+      "S-X": {
+        "agree": 31,
+        "total": 36
+      },
+      "S-G": {
+        "agree": 12,
+        "total": 36
+      },
+      "C-X": {
+        "agree": 35,
+        "total": 36
+      },
+      "C-G": {
+        "agree": 12,
+        "total": 36
+      },
+      "X-G": {
+        "agree": 12,
+        "total": 36
+      }
+    },
+    "discrimination": [
+      {
+        "pair": "Checkov IaC",
+        "policy": "S",
+        "context": "development/internal",
+        "insecure_score": 79.0,
+        "hardened_score": 42.0,
+        "score_ratio": 1.881,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "WARNING",
+        "decisions_differ": true
+      },
+      {
+        "pair": "Checkov IaC",
+        "policy": "S",
+        "context": "staging/internal",
+        "insecure_score": 79.0,
+        "hardened_score": 42.0,
+        "score_ratio": 1.881,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "WARNING",
+        "decisions_differ": true
+      },
+      {
+        "pair": "Checkov IaC",
+        "policy": "S",
+        "context": "production/internal",
+        "insecure_score": 79.0,
+        "hardened_score": 42.0,
+        "score_ratio": 1.881,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "WARNING",
+        "decisions_differ": true
+      },
+      {
+        "pair": "Checkov IaC",
+        "policy": "S",
+        "context": "production/internet-facing",
+        "insecure_score": 79.0,
+        "hardened_score": 42.0,
+        "score_ratio": 1.881,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "WARNING",
+        "decisions_differ": true
+      },
+      {
+        "pair": "Checkov IaC",
+        "policy": "C",
+        "context": "development/internal",
+        "insecure_score": 81.4,
+        "hardened_score": 45.2,
+        "score_ratio": 1.8009,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "WARNING",
+        "decisions_differ": true
+      },
+      {
+        "pair": "Checkov IaC",
+        "policy": "C",
+        "context": "staging/internal",
+        "insecure_score": 81.4,
+        "hardened_score": 45.2,
+        "score_ratio": 1.8009,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "WARNING",
+        "decisions_differ": true
+      },
+      {
+        "pair": "Checkov IaC",
+        "policy": "C",
+        "context": "production/internal",
+        "insecure_score": 81.4,
+        "hardened_score": 45.2,
+        "score_ratio": 1.8009,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "WARNING",
+        "decisions_differ": true
+      },
+      {
+        "pair": "Checkov IaC",
+        "policy": "C",
+        "context": "production/internet-facing",
+        "insecure_score": 81.4,
+        "hardened_score": 45.2,
+        "score_ratio": 1.8009,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "WARNING",
+        "decisions_differ": true
+      },
+      {
+        "pair": "Checkov IaC",
+        "policy": "X",
+        "context": "development/internal",
+        "insecure_score": 81.4,
+        "hardened_score": 45.2,
+        "score_ratio": 1.8009,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "WARNING",
+        "decisions_differ": true
+      },
+      {
+        "pair": "Checkov IaC",
+        "policy": "X",
+        "context": "staging/internal",
+        "insecure_score": 93.61,
+        "hardened_score": 51.98,
+        "score_ratio": 1.8009,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "WARNING",
+        "decisions_differ": true
+      },
+      {
+        "pair": "Checkov IaC",
+        "policy": "X",
+        "context": "production/internal",
+        "insecure_score": 100.0,
+        "hardened_score": 63.28,
+        "score_ratio": 1.5803,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "WARNING",
+        "decisions_differ": true
+      },
+      {
+        "pair": "Checkov IaC",
+        "policy": "X",
+        "context": "production/internet-facing",
+        "insecure_score": 100.0,
+        "hardened_score": 72.32,
+        "score_ratio": 1.3827,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "BLOCK",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Checkov IaC",
+        "policy": "G",
+        "context": "development/internal",
+        "insecure_score": null,
+        "hardened_score": null,
+        "score_ratio": null,
+        "insecure_decision": "SAFE",
+        "hardened_decision": "SAFE",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Checkov IaC",
+        "policy": "G",
+        "context": "staging/internal",
+        "insecure_score": null,
+        "hardened_score": null,
+        "score_ratio": null,
+        "insecure_decision": "SAFE",
+        "hardened_decision": "SAFE",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Checkov IaC",
+        "policy": "G",
+        "context": "production/internal",
+        "insecure_score": null,
+        "hardened_score": null,
+        "score_ratio": null,
+        "insecure_decision": "SAFE",
+        "hardened_decision": "SAFE",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Checkov IaC",
+        "policy": "G",
+        "context": "production/internet-facing",
+        "insecure_score": null,
+        "hardened_score": null,
+        "score_ratio": null,
+        "insecure_decision": "SAFE",
+        "hardened_decision": "SAFE",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Trivy container",
+        "policy": "S",
+        "context": "development/internal",
+        "insecure_score": 100.0,
+        "hardened_score": 100.0,
+        "score_ratio": 1.0,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "BLOCK",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Trivy container",
+        "policy": "S",
+        "context": "staging/internal",
+        "insecure_score": 100.0,
+        "hardened_score": 100.0,
+        "score_ratio": 1.0,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "BLOCK",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Trivy container",
+        "policy": "S",
+        "context": "production/internal",
+        "insecure_score": 100.0,
+        "hardened_score": 100.0,
+        "score_ratio": 1.0,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "BLOCK",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Trivy container",
+        "policy": "S",
+        "context": "production/internet-facing",
+        "insecure_score": 100.0,
+        "hardened_score": 100.0,
+        "score_ratio": 1.0,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "BLOCK",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Trivy container",
+        "policy": "C",
+        "context": "development/internal",
+        "insecure_score": 100.0,
+        "hardened_score": 100.0,
+        "score_ratio": 1.0,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "BLOCK",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Trivy container",
+        "policy": "C",
+        "context": "staging/internal",
+        "insecure_score": 100.0,
+        "hardened_score": 100.0,
+        "score_ratio": 1.0,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "BLOCK",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Trivy container",
+        "policy": "C",
+        "context": "production/internal",
+        "insecure_score": 100.0,
+        "hardened_score": 100.0,
+        "score_ratio": 1.0,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "BLOCK",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Trivy container",
+        "policy": "C",
+        "context": "production/internet-facing",
+        "insecure_score": 100.0,
+        "hardened_score": 100.0,
+        "score_ratio": 1.0,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "BLOCK",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Trivy container",
+        "policy": "X",
+        "context": "development/internal",
+        "insecure_score": 100.0,
+        "hardened_score": 100.0,
+        "score_ratio": 1.0,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "BLOCK",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Trivy container",
+        "policy": "X",
+        "context": "staging/internal",
+        "insecure_score": 100.0,
+        "hardened_score": 100.0,
+        "score_ratio": 1.0,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "BLOCK",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Trivy container",
+        "policy": "X",
+        "context": "production/internal",
+        "insecure_score": 100.0,
+        "hardened_score": 100.0,
+        "score_ratio": 1.0,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "BLOCK",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Trivy container",
+        "policy": "X",
+        "context": "production/internet-facing",
+        "insecure_score": 100.0,
+        "hardened_score": 100.0,
+        "score_ratio": 1.0,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "BLOCK",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Trivy container",
+        "policy": "G",
+        "context": "development/internal",
+        "insecure_score": null,
+        "hardened_score": null,
+        "score_ratio": null,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "BLOCK",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Trivy container",
+        "policy": "G",
+        "context": "staging/internal",
+        "insecure_score": null,
+        "hardened_score": null,
+        "score_ratio": null,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "BLOCK",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Trivy container",
+        "policy": "G",
+        "context": "production/internal",
+        "insecure_score": null,
+        "hardened_score": null,
+        "score_ratio": null,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "BLOCK",
+        "decisions_differ": false
+      },
+      {
+        "pair": "Trivy container",
+        "policy": "G",
+        "context": "production/internet-facing",
+        "insecure_score": null,
+        "hardened_score": null,
+        "score_ratio": null,
+        "insecure_decision": "BLOCK",
+        "hardened_decision": "BLOCK",
+        "decisions_differ": false
+      }
+    ],
+    "x_differs_from_c": {
+      "rows": 21,
+      "total": 36,
+      "decision_rows": 1
+    }
   }
-]
+}

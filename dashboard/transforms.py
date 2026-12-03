@@ -1,21 +1,36 @@
-"""Pure dashboard data-transformation helpers.
+"""Pure helpers that turn XPRisk API responses into rows, labels and counts.
 
-These functions contain no Streamlit and no database access. They turn
-existing XPRisk objects (findings, assessments, explanation payloads, stored
-deployment rows) into plain rows/counts the dashboard renders, so they can be
-unit tested without a browser or a running server.
+No Streamlit, no HTTP and no scoring. Every number these functions return is
+either copied from an API response or a count of items in one; nothing is
+recomputed. That keeps them unit-testable without a browser or a server, and
+keeps the dashboard from ever disagreeing with the API.
 """
 
 from __future__ import annotations
 
+import math
 import re
+from datetime import datetime
 from typing import Any, Iterable
 
 SEVERITY_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
+DECISIONS = ["SAFE", "WARNING", "BLOCK"]
+COVERAGE_LEVELS = ["FULL", "PARTIAL", "NONE"]
+TOOLS = ["GITLEAKS", "TRIVY", "CHECKOV", "SONARQUBE"]
+CATEGORIES = ["SECRET", "CONTAINER", "IAC", "SOURCE_CODE"]
+ENVIRONMENTS = ["development", "staging", "production"]
+EXPOSURES = ["internal", "internet-facing"]
+CHANGE_STATUSES = ["new", "existing"]
 
-# Columns the dashboard is allowed to show for a finding. Anything outside
-# this list (scanner metadata, matched values, credentials) is never rendered.
-FINDING_COLUMNS = ["tool", "category", "severity", "finding_id", "resource", "file", "line", "description"]
+DECISION_COLORS = {"SAFE": "#16A34A", "WARNING": "#D97706", "BLOCK": "#DC2626"}
+SEVERITY_COLORS = {
+    "CRITICAL": "#991B1B",
+    "HIGH": "#DC2626",
+    "MEDIUM": "#D97706",
+    "LOW": "#2563EB",
+    "INFO": "#64748B",
+}
+COVERAGE_COLORS = {"FULL": "#16A34A", "PARTIAL": "#D97706", "NONE": "#DC2626"}
 
 _SECRET_PATTERNS = [
     re.compile(r"AKIA[0-9A-Z]{16}"),
@@ -29,161 +44,300 @@ _SECRET_PATTERNS = [
 def redact_text(text: Any) -> Any:
     """Mask anything that looks like a credential before it reaches the UI."""
 
-    if text is None or not isinstance(text, str):
+    if not isinstance(text, str):
         return text
-    redacted = text
     for pattern in _SECRET_PATTERNS:
-        redacted = pattern.sub("[REDACTED]", redacted)
-    return redacted
+        text = pattern.sub("[REDACTED]", text)
+    return text
 
 
-def finding_row(finding: Any) -> dict[str, Any]:
-    """One finding as a sanitized table row."""
-
-    def get(name: str) -> Any:
-        if isinstance(finding, dict):
-            return finding.get(name)
-        return getattr(finding, name, None)
-
-    category = get("category")
-    severity = get("severity")
-    return {
-        "tool": get("tool"),
-        "category": category.value if hasattr(category, "value") else category,
-        "severity": severity.value if hasattr(severity, "value") else severity,
-        "finding_id": get("finding_id"),
-        "resource": redact_text(get("resource")),
-        "file": redact_text(get("file")),
-        "line": get("line"),
-        "description": redact_text(get("description")),
-    }
+# -- formatting ---------------------------------------------------------------------------
 
 
-def findings_table(findings: Iterable[Any]) -> list[dict[str, Any]]:
-    return [finding_row(f) for f in findings]
+def fmt_score(value: Any) -> str:
+    return "—" if value is None else f"{float(value):.1f}"
 
 
-def severity_counts(rows: Iterable[dict]) -> dict[str, int]:
-    counts = {s: 0 for s in SEVERITY_ORDER}
-    for row in rows:
-        sev = row.get("severity")
-        if sev in counts:
-            counts[sev] += 1
+def fmt_time(value: Any) -> str:
+    if not value:
+        return "—"
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return str(value)
+    return dt.strftime("%Y-%m-%d %H:%M UTC") if dt.utcoffset() is not None else dt.strftime("%Y-%m-%d %H:%M")
+
+
+def parse_time(value: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+
+
+def deployment_label(item: dict) -> str:
+    branch = item.get("branch") or "no branch"
+    return (
+        f"#{item.get('id')} · {item.get('environment', '?')} · {branch} · "
+        f"{item.get('decision') or '—'} {fmt_score(item.get('risk_score'))} · {fmt_time(item.get('timestamp'))}"
+    )
+
+
+# -- pagination ----------------------------------------------------------------------------
+
+
+def page_count(total: int, limit: int) -> int:
+    return max(1, math.ceil(max(total, 0) / max(limit, 1)))
+
+
+def offset_for(page: int, limit: int) -> int:
+    return max(page - 1, 0) * limit
+
+
+def showing(total: int, limit: int, offset: int, shown: int) -> str:
+    if total == 0 or shown == 0:
+        return f"0 of {total}"
+    return f"{offset + 1}–{offset + shown} of {total}"
+
+
+# -- findings ------------------------------------------------------------------------------
+
+
+def finding_target(finding: dict) -> str:
+    file, line, resource = finding.get("file"), finding.get("line"), finding.get("resource")
+    if file:
+        location = f"{file}:{line}" if line is not None else file
+        if resource and resource != file:
+            return redact_text(f"{resource} ({location})")
+        return redact_text(location)
+    return redact_text(resource) or "—"
+
+
+def remediation(finding: dict) -> tuple[str, str | None]:
+    """Remediation information the scanner itself supplied, and a reference URL.
+
+    Only metadata the scanner reported is used; when there is none the answer
+    is "—", never advice the dashboard made up.
+    """
+
+    meta = finding.get("metadata") or {}
+    trivy = meta.get("trivy") or {}
+    if trivy:
+        package = trivy.get("package") or "package"
+        installed = trivy.get("installed_version") or "?"
+        fixed = trivy.get("fixed_version")
+        text = (f"Upgrade {package} {installed} → {fixed}" if fixed
+                else f"No fixed version published ({package} {installed})")
+        return text, trivy.get("primary_url")
+    checkov = meta.get("checkov") or {}
+    if checkov:
+        name = checkov.get("name")
+        return (f"Fix: {name}" if name else "—"), checkov.get("guideline")
+    sonar = meta.get("sonarqube") or {}
+    if sonar:
+        effort = sonar.get("effort") or sonar.get("debt")
+        return (f"Estimated effort: {effort}" if effort else "—"), None
+    return "—", None
+
+
+def finding_rows(items: Iterable[dict]) -> list[dict[str, Any]]:
+    rows = []
+    for f in items:
+        fix, url = remediation(f)
+        rows.append({
+            "severity": f.get("severity"),
+            "tool": f.get("tool"),
+            "category": f.get("category"),
+            "rule": f.get("finding_id"),
+            "finding_uid": f.get("finding_uid") or "—",
+            "target": finding_target(f),
+            "description": redact_text(f.get("description")) or "—",
+            "remediation": fix,
+            "reference": url,
+            "origin": (f.get("metadata") or {}).get("data_origin", "—"),
+        })
+    return rows
+
+
+def ordered_counts(counts: dict[str, int] | None, order: list[str]) -> list[tuple[str, int]]:
+    counts = counts or {}
+    known = [(k, int(counts.get(k, 0))) for k in order]
+    extra = [(k, int(v)) for k, v in counts.items() if k not in order]
+    return known + extra
+
+
+# -- deployments and overview -----------------------------------------------------------------
+
+
+def history_rows(items: Iterable[dict]) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": d.get("id"),
+            "time": fmt_time(d.get("timestamp")),
+            "environment": d.get("environment"),
+            "branch": d.get("branch") or "—",
+            "commit": d.get("commit_id") or "—",
+            "risk_score": d.get("risk_score"),
+            "score_decision": d.get("score_decision") or "—",
+            "decision": d.get("decision") or "—",
+            "coverage": d.get("coverage_level") or "—",
+            "findings": d.get("finding_count"),
+            "source": d.get("source") or "—",
+        }
+        for d in items
+    ]
+
+
+def coverage_stats(items: Iterable[dict]) -> dict[str, Any]:
+    """Coverage levels and incomplete scanners across a set of listed deployments."""
+
+    levels = {level: 0 for level in COVERAGE_LEVELS}
+    unknown = 0
+    incomplete: dict[str, int] = {}
+    n = 0
+    for d in items:
+        n += 1
+        level = d.get("coverage_level")
+        if level in levels:
+            levels[level] += 1
         else:
-            counts[sev] = counts.get(sev, 0) + 1
-    return counts
-
-
-def group_counts(rows: Iterable[dict], key: str) -> dict[str, int]:
-    counts: dict[str, int] = {}
-    for row in rows:
-        value = row.get(key)
-        counts[value] = counts.get(value, 0) + 1
-    return counts
-
-
-def filter_findings(
-    rows: Iterable[dict],
-    *,
-    severities: Iterable[str] | None = None,
-    tools: Iterable[str] | None = None,
-    categories: Iterable[str] | None = None,
-) -> list[dict]:
-    sev = set(severities) if severities else None
-    tl = set(tools) if tools else None
-    cat = set(categories) if categories else None
-    out = []
-    for row in rows:
-        if sev and row.get("severity") not in sev:
-            continue
-        if tl and row.get("tool") not in tl:
-            continue
-        if cat and row.get("category") not in cat:
-            continue
-        out.append(row)
-    return out
-
-
-def contributions_table(assessment: Any) -> list[dict[str, Any]]:
-    """Engine-produced contributions, ranked. Never recomputed here."""
-
-    rows = []
-    for c in getattr(assessment, "ranked_contributions", ()):
-        rows.append(
-            {
-                "finding": c.label,
-                "tool": c.tool,
-                "category": c.category.value if hasattr(c.category, "value") else c.category,
-                "severity": c.severity.value if hasattr(c.severity, "value") else c.severity,
-                "raw_risk": c.raw_risk,
-                "share_of_total": c.share_of_total,
-                "location": c.location,
-            }
-        )
-    return rows
-
-
-def context_contributors_table(explanation: Any) -> list[dict[str, Any]]:
-    rows = []
-    for c in getattr(explanation, "context_contributors", ()):
-        rows.append(
-            {
-                "factor": c.factor,
-                "value": c.value,
-                "multiplier": c.multiplier,
-                "amplified": c.amplified,
-            }
-        )
-    return rows
-
-
-def deployment_row(deployment: Any) -> dict[str, Any]:
+            unknown += 1
+        for scanner in d.get("incomplete_scanners") or []:
+            incomplete[scanner] = incomplete.get(scanner, 0) + 1
     return {
-        "id": getattr(deployment, "id", None),
-        "commit_id": getattr(deployment, "commit_id", None),
-        "branch": getattr(deployment, "branch", ""),
-        "environment": getattr(deployment, "environment", ""),
-        "internet_exposed": getattr(deployment, "internet_exposed", False),
-        "timestamp": getattr(deployment, "timestamp", None),
-        "risk_score": getattr(deployment, "risk_score", None),
-        "decision": getattr(deployment, "decision", None),
+        "sampled": n,
+        "levels": levels,
+        "unrecorded": unknown,
+        "incomplete_scanners": dict(sorted(incomplete.items(), key=lambda kv: (-kv[1], kv[0]))),
     }
 
 
-def history_table(deployments: Iterable[Any]) -> list[dict[str, Any]]:
-    return [deployment_row(d) for d in deployments]
-
-
-def filter_history(
-    rows: Iterable[dict],
-    *,
-    environments: Iterable[str] | None = None,
-    decisions: Iterable[str] | None = None,
-    branches: Iterable[str] | None = None,
-) -> list[dict]:
-    env = set(environments) if environments else None
-    dec = set(decisions) if decisions else None
-    br = set(branches) if branches else None
-    out = []
-    for row in rows:
-        if env and row.get("environment") not in env:
-            continue
-        if dec and row.get("decision") not in dec:
-            continue
-        if br and row.get("branch") not in br:
-            continue
-        out.append(row)
-    return out
-
-
-def risk_factors_table(factors: Iterable[Any]) -> list[dict[str, Any]]:
+def trend_rows(points: Iterable[dict], *, decision: str | None = None) -> list[dict[str, Any]]:
     rows = []
-    for f in factors:
-        rows.append(
-            {
-                "factor": getattr(f, "factor_name", None),
-                "value": getattr(f, "factor_value", None),
-                "contribution": getattr(f, "contribution", None),
-            }
-        )
+    for p in points:
+        if p.get("risk_score") is None:
+            continue
+        if decision and p.get("decision") != decision:
+            continue
+        rows.append({
+            "timestamp": parse_time(p.get("timestamp")),
+            "risk_score": p.get("risk_score"),
+            "decision": p.get("decision") or "—",
+            "deployment": f"#{p.get('deployment_id')}",
+            "branch": p.get("branch") or "—",
+            "environment": p.get("environment"),
+        })
     return rows
+
+
+# -- risk analysis -------------------------------------------------------------------------------
+
+
+def contribution_rows(items: Iterable[dict]) -> list[dict[str, Any]]:
+    return [
+        {
+            "rank": c.get("rank"),
+            "finding": redact_text(c.get("label")),
+            "tool": c.get("tool"),
+            "category": c.get("category"),
+            "severity": c.get("severity"),
+            "severity_weight": c.get("severity_weight"),
+            "category_multiplier": c.get("category_multiplier"),
+            "raw_risk": c.get("raw_risk"),
+            "share": c.get("share_of_total"),
+            "location": redact_text(c.get("location")) or "—",
+            "finding_id": c.get("finding_id"),
+        }
+        for c in items
+    ]
+
+
+def context_rows(context: dict, uplift: dict) -> list[dict[str, Any]]:
+    labels = (("environment", "environment_multiplier"), ("exposure", "exposure_multiplier"),
+              ("change_status", "change_multiplier"))
+    return [
+        {"factor": key.replace("_", " "), "value": context.get(key, "—"), "multiplier": uplift.get(mult)}
+        for key, mult in labels
+    ]
+
+
+def is_saturated(risk: dict) -> bool:
+    """True when the stored raw risk is at or past the top score anchor.
+
+    Context cannot move a base score already pinned at 100. This compares two
+    stored values; it computes nothing.
+    """
+
+    anchors = (risk.get("settings_snapshot") or {}).get("score_anchors") or []
+    total_raw = risk.get("total_raw")
+    if not anchors or total_raw is None:
+        return False
+    return float(total_raw) >= float(anchors[-1][0])
+
+
+# -- explainability ---------------------------------------------------------------------------------
+
+
+def derivation_rows(derivation: Iterable[dict]) -> list[dict[str, Any]]:
+    return [
+        {"#": i, "step": d.get("step", "").replace("_", " "), "expression": d.get("expression"), "value": d.get("value")}
+        for i, d in enumerate(derivation, start=1)
+    ]
+
+
+def decision_reasons(explanation_payload: dict) -> list[str]:
+    """The reasons behind a stored decision, worded from stored fields only."""
+
+    exp = explanation_payload.get("explanation") or {}
+    decision = explanation_payload.get("decision") or exp.get("decision")
+    score_decision = explanation_payload.get("score_decision") or exp.get("score_decision")
+    settings = exp.get("settings_snapshot") or {}
+    reasons: list[str] = []
+
+    safe, warning = settings.get("threshold_safe"), settings.get("threshold_warning")
+    if exp.get("risk_score") is not None and safe is not None and warning is not None:
+        reasons.append(
+            f"The risk score {exp['risk_score']:.1f} falls in the {score_decision} band "
+            f"(SAFE below {safe:g}, WARNING below {warning:g}, BLOCK otherwise)."
+        )
+    coverage = exp.get("coverage") or {}
+    if coverage:
+        if decision != score_decision:
+            reasons.append(
+                f"Scanner coverage is {coverage.get('level')}: {coverage.get('reason')}. The decision is raised "
+                f"from {score_decision} to {decision}, the policy minimum for {coverage.get('level')} coverage."
+            )
+        else:
+            reasons.append(f"Scanner coverage is {coverage.get('level')}: {coverage.get('reason')}.")
+    contributors = exp.get("finding_contributors") or []
+    if contributors:
+        top = contributors[0]
+        reasons.append(
+            f"The largest contributor is {redact_text(top.get('label'))} ({top.get('severity')} "
+            f"{top.get('category')}, {top.get('raw_risk')} raw units, {100 * (top.get('share_of_total') or 0):.0f}% of the total)."
+        )
+    if exp.get("dominant_category"):
+        reasons.append(f"The dominant category is {exp['dominant_category']}.")
+    applied = [c for c in exp.get("context_contributors") or [] if c.get("applied") and (c.get("multiplier") or 1) != 1]
+    if applied and (exp.get("base_score") or 0) > 0:
+        parts = ", ".join(f"{str(c.get('factor')).replace('_', ' ')} {c.get('value')} ×{c.get('multiplier')}" for c in applied)
+        capped = " (capped)" if exp.get("context_capped") else ""
+        reasons.append(f"Context amplified the score: {parts}; applied uplift ×{exp.get('capped_multiplier')}{capped}.")
+    if exp.get("finding_count") == 0:
+        reasons.append("No findings were reported by the scanners that completed.")
+    return reasons
+
+
+def fix_rows(findings_to_fix: Iterable[dict]) -> list[dict[str, Any]]:
+    return [
+        {
+            "finding": redact_text(f.get("label")),
+            "severity": f.get("severity"),
+            "tool": f.get("tool"),
+            "location": redact_text(f.get("location")) or "—",
+            "score_before": f.get("score_before"),
+            "score_after": f.get("score_after"),
+            "reaches_target": f.get("reaches_target"),
+        }
+        for f in findings_to_fix
+    ]

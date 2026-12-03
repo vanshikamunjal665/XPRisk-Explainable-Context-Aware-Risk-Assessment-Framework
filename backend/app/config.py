@@ -39,7 +39,9 @@ from functools import lru_cache
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from backend.app.database.database import DEFAULT_SQLITE_URL
 from normalizer.models import Severity
+from risk_engine.coverage import CoveragePolicy
 from risk_engine.settings import RiskSettings
 from risk_engine.severity import SeverityWeights
 
@@ -49,6 +51,7 @@ __all__ = [
     "get_settings",
     "get_app_settings",
     "get_risk_settings",
+    "get_coverage_policy",
     "reset_settings_cache",
 ]
 
@@ -91,7 +94,7 @@ class AppSettings(BaseSettings):
 
     app_name: str = Field(default="XPRisk", alias="APP_NAME")
     app_env: str = Field(default="development", alias="APP_ENV")
-    database_url: str = Field(default="sqlite:///./xprisk_dev.db", alias="DATABASE_URL")
+    database_url: str = Field(default=DEFAULT_SQLITE_URL, alias="DATABASE_URL")
     api_prefix: str = Field(default="/api", alias="API_PREFIX")
     cors_origins: str = Field(default="http://localhost:8501", alias="CORS_ORIGINS")
 
@@ -143,6 +146,24 @@ class RiskModelSettings(BaseSettings):
     context_uplift_cap: float = 1.6
     threshold_safe: float = 30.0
     threshold_warning: float = 70.0
+
+    # Scanner coverage policy (Sprint 1, A1): the minimum decision when no
+    # selected scanner completed, and when only some did. NONE may not be SAFE.
+    coverage_none_decision: str = "BLOCK"
+    coverage_partial_decision: str = "WARNING"
+
+    @field_validator("coverage_none_decision", "coverage_partial_decision")
+    @classmethod
+    def _validate_coverage_decision(cls, value: str, info) -> str:
+        decision = str(value).strip().upper()
+        allowed = {"SAFE", "WARNING", "BLOCK"}
+        if info.field_name == "coverage_none_decision":
+            allowed = {"WARNING", "BLOCK"}
+        if decision not in allowed:
+            raise ValueError(
+                f"XPRISK_{info.field_name.upper()} must be one of {sorted(allowed)}, got {value!r}"
+            )
+        return decision
 
     @field_validator("score_anchors")
     @classmethod
@@ -219,6 +240,14 @@ class RiskModelSettings(BaseSettings):
             threshold_warning=self.threshold_warning,
         )
 
+    def to_coverage_policy(self) -> CoveragePolicy:
+        """Build the domain coverage policy this configuration describes."""
+
+        return CoveragePolicy(
+            none_decision=self.coverage_none_decision,
+            partial_decision=self.coverage_partial_decision,
+        )
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> RiskModelSettings:
@@ -229,17 +258,35 @@ def get_settings() -> RiskModelSettings:
 
 @lru_cache(maxsize=1)
 def get_app_settings() -> AppSettings:
+    """Read and validate the application configuration once.
+
+    This is the single source of ``DATABASE_URL``: both ``/health`` and
+    :func:`backend.app.database.database.get_database_url` (and therefore every
+    default ``StorageService``) resolve it from here.
+    """
+
     return AppSettings()
 
 
 def get_risk_settings() -> RiskSettings:
-    """The domain settings object for the current process configuration."""
+    """The domain settings object for the current process configuration.
+
+    This is what the application's :class:`~risk_engine.engine.RiskEngine`
+    instances are built from: ``ScanService`` and the dashboard both call it.
+    """
 
     return get_settings().to_risk_settings()
 
 
+def get_coverage_policy() -> CoveragePolicy:
+    """The scanner coverage policy for the current process configuration."""
+
+    return get_settings().to_coverage_policy()
+
+
 def reset_settings_cache() -> None:
-    """Clear cached settings. For tests that manipulate the environment."""
+    """Clear every cached settings object. For tests that manipulate the environment."""
 
     get_settings.cache_clear()
+    get_app_settings.cache_clear()
     get_app_settings.cache_clear()

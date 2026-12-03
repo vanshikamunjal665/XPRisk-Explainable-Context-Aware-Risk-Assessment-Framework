@@ -15,6 +15,9 @@ layout, so that a failing test points at exactly one module.
 | `test_explainability.py` | Explanation derived from real contributions; remediation | 12 |
 | `test_database.py` | Model constraints, storage service, historical queries | 7 |
 | `test_api.py` | Every endpoint, validation and error handling | 13 |
+| `test_cli.py` | CLI exit codes (SAFE/WARNING/BLOCK/error), missing and malformed reports, coverage, JSON report, REAL provenance, CI artifact integrity, gate, verdict, SonarQube fetch, Environment check | 15-16 |
+| `test_ci_workflow.py` | Workflow structure (jobs, pins, permissions, artifacts, no fixtures) and the workflow's own scripts run with bash against SAFE/WARNING/BLOCK and failure inputs | 15-16 |
+| `test_dashboard.py` | Dashboard API client (success and every failure), REAL/FIXTURE labelling, all six views rendered with Streamlit `AppTest` against mocked API responses, and end to end against the in-process app | 14 |
 | `test_integration.py` | TEST 1-6 end-to-end scenarios | 18 |
 
 ## Markers
@@ -37,6 +40,10 @@ pytest -m slow          # executes a real security tool
    marked ``slow`` and skipped when it is absent.
 2. **No test may require PostgreSQL.** The suite runs against a temporary
    SQLite database, so it is green on a fresh clone with zero infrastructure.
+   The persistence and migration tests (`test_migrations.py`,
+   `test_assessment_persistence.py`) *also* run against PostgreSQL when
+   ``XPRISK_TEST_POSTGRES_URL`` names a server they may create databases on;
+   without it those cases are reported as skipped, never as passed.
 3. **No hardcoded expectations about real scanner output.** Expected values are
    either asserted invariants (determinism, monotonicity, boundary behaviour) or
    values derived from the configured model, never from a scan that may change

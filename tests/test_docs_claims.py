@@ -19,8 +19,8 @@ The claims under test
 * Named test functions actually exist, so a document cannot cite a test that has
   been renamed or deleted.
 * Structural claims that are cheap to check and expensive to get wrong: the
-  scanners run sequentially, the three writes share no transaction, and the
-  dashboard makes no HTTP call.
+  scanners run sequentially, the three writes share one transaction, and the
+  dashboard reads only through the API.
 """
 
 from __future__ import annotations
@@ -191,49 +191,64 @@ def test_the_scanners_are_claimed_to_run_sequentially_because_they_do():
     assert "Run the selected scanners sequentially" in source
 
 
-def test_the_three_writes_really_share_no_transaction(storage):
-    """``docs/architecture.md`` says a failure on the third write leaves a
-    deployment with findings but no contributions.
+def test_the_three_writes_share_one_transaction(storage):
+    """``docs/architecture.md`` says the three writes are atomic (Sprint 3, A7).
 
-    This asserts the *absence* of a transaction, which is a documentation claim
-    about a limitation rather than a guarantee. If a transaction is ever added,
-    the bullet must be deleted.
+    This used to assert the *absence* of a transaction, by searching
+    ``scan_service.py`` for ``.begin(``. Sprint 3 put the transaction in
+    ``StorageService.save_assessment``, so that text search kept passing while
+    the documented limitation it guarded had stopped being true. The claim is
+    now asserted in the direction it holds, and the stale bullet is gone.
+    ``tests/test_assessment_persistence.py`` injects failures to prove it.
     """
 
-    source = (REPO_ROOT / "backend" / "app" / "services" / "scan_service.py").read_text(
-        encoding="utf-8"
-    )
-    assert ".begin(" not in source and "session.begin" not in source
+    text = (DOCS / "architecture.md").read_text(encoding="utf-8")
+    assert "No transactional boundary" not in text
+
+    source = (REPO_ROOT / "backend" / "app" / "services" / "scan_service.py").read_text(encoding="utf-8")
+    assert "save_assessment(" in source
+    for separate_write in ("create_deployment(", "save_findings(", "save_risk_factors("):
+        assert separate_write not in source
 
     outcome = _assess(storage, environment="production", exposure="internet-facing")
     assert len(storage.get_risk_factors(outcome.deployment_id)) == 2
 
 
-def test_the_dashboard_still_makes_no_http_call():
-    """``docs/architecture.md`` and README §18 gap 4 both claim this.
+def test_the_dashboard_reads_only_through_the_api():
+    """``docs/architecture.md`` and README §13 say the dashboard is an API client.
 
-    The claim is the reason the demo needs no server. If the dashboard starts
-    calling the API, both documents are wrong and the demo needs a health check.
+    Inverted in Sprint 5 from ``test_the_dashboard_still_makes_no_http_call``:
+    the dashboard used to import the engine and storage and was documented as
+    engine-bound. It must now import none of them, and must reach the API
+    through ``dashboard/api_client.py``.
     """
 
-    for name in ("service.py", "app.py", "transforms.py"):
-        source = (REPO_ROOT / "dashboard" / name).read_text(encoding="utf-8")
-        for banned in ("httpx", "requests", "urlopen", "api_client"):
-            assert banned not in source, (
-                f"dashboard/{name} now references {banned}; the dashboard is "
-                "documented as engine-bound and the demo runs with no server"
-            )
+    banned = {"risk_engine", "scanners", "normalizer", "explainability", "backend", "sqlalchemy"}
+    for path in (REPO_ROOT / "dashboard").rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                modules = [node.module or ""]
+            else:
+                continue
+            for module in modules:
+                assert module.split(".")[0] not in banned, f"dashboard/{path.name} imports {module}"
+    assert "import httpx" in (REPO_ROOT / "dashboard" / "api_client.py").read_text(encoding="utf-8")
+    text = (DOCS / "architecture.md").read_text(encoding="utf-8")
+    assert "engine-bound" not in text and "API client" in text
 
 
 def test_the_api_docs_admit_what_is_missing():
-    """``docs/api.md`` says the write side is done and the read side is not.
+    """``docs/api.md`` keeps a "What is not here" section.
 
     An API document that only lists what works tends to read as a finished API.
-    The "What is not here" section is the honesty mechanism, so it is asserted.
+    The read API now exists (Sprint 4), so "no read api" is no longer an
+    admission to make; the absence of authentication still is.
     """
 
     text = (DOCS / "api.md").read_text(encoding="utf-8").lower()
-    for admission in ("what is not here", "no read api", "no authentication"):
+    for admission in ("what is not here", "no authentication"):
         assert admission in text, f"docs/api.md no longer states: {admission}"
 
 
@@ -249,11 +264,15 @@ def test_the_endpoint_count_in_the_docs_is_the_real_one():
     paths = create_app(AppSettings(app_name="XPRisk", app_env="test", database_url="sqlite:///")).openapi()["paths"]
     implemented = {p for p in paths if p not in {"/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"}}
 
-    assert implemented == {"/health", "/scan"}
+    assert implemented == {
+        "/health", "/scan", "/deployments", "/deployments/{deployment_id}",
+        "/deployments/{deployment_id}/findings", "/risk/{deployment_id}", "/risk/evaluate",
+        "/explanation/{deployment_id}", "/trends",
+    }
 
     text = (DOCS / "api.md").read_text(encoding="utf-8")
     done_rows = [line for line in text.splitlines() if line.startswith("| `") and "| done |" in line]
-    assert len(done_rows) == 2, (
+    assert len(done_rows) == len(implemented), (
         f"docs/api.md marks {len(done_rows)} endpoints done but {len(implemented)} "
         f"are implemented: {sorted(implemented)}"
     )
