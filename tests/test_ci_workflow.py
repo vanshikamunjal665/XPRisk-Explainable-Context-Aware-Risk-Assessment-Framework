@@ -696,3 +696,95 @@ def test_the_api_token_is_never_hardcoded_and_production_is_never_tokenless():
         if app_env in {"production", "prod"}:
             assert token is not None, f"{where}: APP_ENV={app_env} without XPRISK_API_TOKEN cannot start"
     assert "Bearer " not in WORKFLOW_CODE
+
+
+# -- the app scenario assesses the deployable image ----------------------------------
+
+
+@pytest.mark.unit
+def test_the_app_scenario_builds_and_scans_the_deployable_image():
+    """``app`` must scan the image built from ``demo-app/Dockerfile``, never a filesystem substitute."""
+
+    build = step("scan-trivy", "Build the scan target image")["run"]
+    assert "app)      dockerfile=demo-app/Dockerfile ;;" in build
+    assert 'docker build --pull -f "$dockerfile" -t "xprisk-scan-target:${GITHUB_SHA}" "$(dirname "$dockerfile")"' in build
+    scan = step("scan-trivy", "Run Trivy")
+    assert scan["run"].strip() == 'bash tools/ci/scan.sh trivy "xprisk-scan-target:${GITHUB_SHA}" scan-out/trivy'
+    assert "TRIVY_KIND" not in WORKFLOW_CODE
+    assert "ignore-unfixed" not in WORKFLOW_CODE and "ignore-unfixed" not in (REPO / "tools" / "ci" / "scan.sh").read_text()
+
+
+@pytest.mark.unit
+def test_the_app_scenario_keeps_its_scope_and_the_demo_terraform_out():
+    gitleaks = step("scan-gitleaks", "Run Gitleaks")["run"]
+    checkov = step("scan-checkov", "Run Checkov")["run"]
+    assert "app)            target=demo-app/app ;;" in gitleaks
+    assert "app)            target=demo-app/Dockerfile; export CHECKOV_FRAMEWORK=dockerfile ;;" in checkov
+    assert "infrastructure/terraform" not in WORKFLOW_CODE
+    assert 'clean|insecure) target="infrastructure/scenarios/${XPRISK_SCENARIO}" ;;' in checkov
+
+
+@pytest.mark.unit
+def test_every_manual_scenario_is_kept_and_app_is_the_default():
+    scenario = WORKFLOW[True]["workflow_dispatch"]["inputs"]["scenario"] if True in WORKFLOW else \
+        WORKFLOW["on"]["workflow_dispatch"]["inputs"]["scenario"]
+    assert scenario["options"] == ["clean", "insecure", "app"] and scenario["default"] == "app"
+    assert WORKFLOW["env"]["XPRISK_SCENARIO"] == "${{ inputs.scenario || vars.XPRISK_SCENARIO || 'app' }}"
+
+
+@pytest.mark.unit
+def test_the_demo_application_pins_its_direct_dependencies_exactly():
+    """Trivy identifies only exactly pinned requirements; ranges would be scanned as nothing."""
+
+    lines = [line.strip() for line in (REPO / "demo-app" / "app" / "requirements.txt").read_text().splitlines()
+             if line.strip() and not line.lstrip().startswith("#")]
+    assert lines == ["Flask==3.1.3", "Werkzeug==3.1.9"]
+
+
+@pytest.mark.unit
+def test_the_demo_application_image_is_minimal_pinned_and_non_root():
+    """The deployable image: digest-pinned bases, no pip in the runtime venv, a non-root user."""
+
+    code = [line.strip() for line in (REPO / "demo-app" / "Dockerfile").read_text().splitlines()
+            if line.strip() and not line.lstrip().startswith("#")]
+    froms = [line for line in code if line.startswith("FROM ")]
+    assert len(froms) == 2 and all("@sha256:" in line for line in froms)
+    assert froms[-1].startswith("FROM cgr.dev/chainguard/python@sha256:") and froms[-1].endswith(" AS runtime")
+    assert any("python -m venv --without-pip /opt/venv" in line for line in code)
+    runtime = code[code.index(froms[-1]):]
+    assert not any(line.startswith("RUN ") for line in runtime)
+    assert "USER 65532:65532" in runtime and "ENTRYPOINT []" in runtime
+    assert runtime[-1] == 'CMD ["python", "-m", "app.main"]' and "EXPOSE 5000" in runtime
+
+
+# -- linters (regression: workflow errors used to surface only on GitHub) ----------
+
+
+def _linter(name: str) -> str:
+    """The pinned linter from requirements-dev.txt; missing is a failure, never a skip."""
+
+    scripts = Path(sys.executable).parent
+    for candidate in (scripts / name, scripts / f"{name}.exe"):
+        if candidate.is_file():
+            return str(candidate)
+    found = shutil.which(name)
+    if not found:
+        pytest.fail(f"{name} is not installed; run `pip install -r requirements-dev.txt`")
+    return found
+
+
+@pytest.mark.unit
+def test_actionlint_accepts_the_workflow_including_its_shell_scripts():
+    shellcheck = _linter("shellcheck")
+    result = subprocess.run(
+        [_linter("actionlint"), "-shellcheck", shellcheck, "-no-color", str(WORKFLOW_PATH)],
+        cwd=REPO, capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.unit
+def test_shellcheck_accepts_the_ci_scan_script():
+    result = subprocess.run([_linter("shellcheck"), str(REPO / "tools" / "ci" / "scan.sh")],
+                            cwd=REPO, capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr

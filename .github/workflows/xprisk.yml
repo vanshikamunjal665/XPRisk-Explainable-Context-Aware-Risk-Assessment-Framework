@@ -42,10 +42,10 @@ on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: "Scan targets: clean / insecure demo scenarios, or app (the demo application itself)"
+        description: "Scan targets: clean / insecure demonstration scenarios, or app (the deployable demo application image)"
         type: choice
         options: [clean, insecure, app]
-        default: clean
+        default: app
       environment:
         description: "Deployment context the findings are scored against"
         type: choice
@@ -74,7 +74,9 @@ env:
   CHECKOV_VERSION: "3.3.22"
   # Hard limit per scanner run, in seconds (tools/ci/scan.sh).
   XPRISK_SCAN_TIMEOUT: "600"
-  XPRISK_SCENARIO: ${{ inputs.scenario || vars.XPRISK_SCENARIO || 'clean' }}
+  # Pull requests and pushes assess the deployable demo application (app);
+  # clean / insecure are manual demonstration targets (insecure always BLOCKs).
+  XPRISK_SCENARIO: ${{ inputs.scenario || vars.XPRISK_SCENARIO || 'app' }}
   XPRISK_ENVIRONMENT: ${{ inputs.environment || (github.event_name == 'pull_request' && 'staging') || vars.XPRISK_ENVIRONMENT || 'production' }}
   XPRISK_EXPOSURE: ${{ vars.XPRISK_EXPOSURE || 'internet-facing' }}
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
@@ -228,10 +230,13 @@ jobs:
         continue-on-error: true
         timeout-minutes: 10
         run: |
+          # app: the image that would be deployed, built from the demo
+          # application's own Dockerfile with demo-app/ as the build context
+          # (it copies app/requirements.txt and app/).
           case "$XPRISK_SCENARIO" in
             clean)    dockerfile=demo-app/scenarios/clean/Dockerfile.clean ;;
             insecure) dockerfile=demo-app/scenarios/insecure/Dockerfile.vulnerable ;;
-            app)      echo "app scenario: Trivy scans the application's files, no image is built"; exit 0 ;;
+            app)      dockerfile=demo-app/Dockerfile ;;
             *) echo "::error::unknown scenario"; exit 1 ;;
           esac
           docker build --pull -f "$dockerfile" -t "xprisk-scan-target:${GITHUB_SHA}" "$(dirname "$dockerfile")"
@@ -241,14 +246,9 @@ jobs:
         env:
           TRIVY_NO_PROGRESS: "true"
           XPRISK_PRESCAN_ERROR: ${{ (steps.install.outcome != 'success' && 'Trivy could not be installed (download or checksum verification failed)') || (steps.build.outcome != 'success' && 'the scan target image could not be built') || '' }}
-        run: |
-          if [ "$XPRISK_SCENARIO" = app ]; then
-            export TRIVY_KIND=fs
-            target=demo-app/app
-          else
-            target="xprisk-scan-target:${GITHUB_SHA}"
-          fi
-          bash tools/ci/scan.sh trivy "$target" scan-out/trivy
+        # Every scenario scans the built image (OS packages and the installed
+        # Python packages), never a filesystem substitute.
+        run: bash tools/ci/scan.sh trivy "xprisk-scan-target:${GITHUB_SHA}" scan-out/trivy
       - name: Upload scan result
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

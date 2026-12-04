@@ -5,9 +5,14 @@
 # intentionally minimal. A small surface keeps the scan output focused on the
 # controlled test cases rather than on incidental third-party findings.
 #
-# Flask is pinned to a compatible release range. Werkzeug is listed because
-# Flask's error handlers rely on HTTPException from it.
+# Direct dependencies are pinned exactly (==). They are the versions the
+# previous ranges (Flask>=3.0,<4.0 / Werkzeug>=3.0,<4.0) resolved to on
+# 2026-12-04, so pinning changed nothing that is installed. Exact pins let
+# Trivy identify the packages and make every image build reproducible.
+# Werkzeug is listed because the error handlers import HTTPException from it.
+# Transitive dependencies (blinker, click, itsdangerous, Jinja2, MarkupSafe)
+# are resolved by pip; the image scan reads them from the installed packages.
 # ===========================================================================
 
-Flask>=3.0,<4.0
-Werkzeug>=3.0,<4.0
+Flask==3.1.3
+Werkzeug==3.1.9

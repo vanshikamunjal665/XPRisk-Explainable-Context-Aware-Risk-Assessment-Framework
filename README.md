@@ -307,6 +307,7 @@ XPRisk-Explainable-Context-Aware-Risk-Assessment-Framework/
 │   └── regenerate_trivy_fixtures.py
 ├── run_integration_scenarios.py  Prints actual outcomes for the six scenarios
 ├── xprisk_comparative.py         Comparative study harness
+├── xprisk_performance.py         Performance measurement harness (Phase 20)
 ├── demo.cmd                      Demo launcher: pre-flight, tests, scenarios, dashboard
 ├── demo-app/                     The application XPRisk scans
 │   ├── app/                      Flask app (clean baseline)
@@ -324,9 +325,13 @@ XPRisk-Explainable-Context-Aware-Risk-Assessment-Framework/
 │       └── main.tf.example-vars  Placeholder values only
 ├── fixtures/                     Labelled fixture data (see fixtures/README.md)
 ├── tests/                        pytest suite
-├── reports/                      Generated scanner output (git-ignored)
-├── docs/
-│   └── risk-model.md             Risk-scoring methodology + rationale
+├── reports/                      Generated output (git-ignored), except the committed
+│                                 comparative_study_results.json and performance_results.json
+├── docs/                         Index: docs/README.md
+│   ├── risk-model.md             Risk-scoring methodology + rationale
+│   ├── calibration-methodology.md  Phase 19 protocol and research limitations
+│   ├── performance.md            Phase 20 measurements
+│   └── security.md               Security controls end to end
 ├── docker/                       Docker assets for XPRisk itself
 ├── .github/workflows/xprisk.yml  CI/CD pipeline and deployment gate (docs/ci-cd.md)
 ├── conftest.py                   Puts repo root on sys.path for pytest
@@ -745,9 +750,13 @@ curl.exe http://127.0.0.1:5000/health
 docker compose up --build
 ```
 
-The image is hardened: multi-stage build, non-root user, `HEALTHCHECK` that uses
-the bundled interpreter, and a read-only filesystem with `no-new-privileges`
-under Compose.
+The image is hardened: a multi-stage build on Chainguard's Python images pinned
+by digest, a runtime with no shell, package manager, pip or setuptools, the
+unprivileged uid 65532, a `HEALTHCHECK` that uses the bundled interpreter, and a
+read-only filesystem with `no-new-privileges` under Compose. It is CI's default
+scan target (`app` scenario); see [`docs/security.md`](docs/security.md) §7.
+The runtime has no shell, so `docker exec ... sh` does not work; use
+`docker logs` and the `/health` endpoints.
 
 ### Validating the demo infrastructure
 
@@ -940,7 +949,10 @@ validated.
 | 15 | GitHub Actions CI/CD | Running on GitHub (tests on Linux, 4 scanner jobs, evaluation of REAL output; PostgreSQL service for the database tests added, not yet run on GitHub) |
 | 16 | Risk-based deployment gate | Implemented; **BLOCK demonstrated on GitHub**. SAFE deployment and WARNING approval not yet verified there |
 | 17 | Historical security analytics | Implemented and tested locally on SQLite and PostgreSQL 16: finding lifecycle, strict compatibility rules, migration `0005`, eight `/analytics` endpoints, dashboard view ([`docs/historical-analytics.md`](docs/historical-analytics.md)). Not yet run on GitHub |
-| 18-23 | Performance, Docker, cloud, polish | Planned |
+| 18 | Verification (SAFE / WARNING on GitHub, branch protection) and the severity-floor decision | Open: needs hosted runs and an owner decision |
+| 19 | Calibration study | Protocol and limitations written ([`docs/calibration-methodology.md`](docs/calibration-methodology.md)); the study itself needs labelled incident data and has not been run |
+| 20 | Performance measurement | Measured locally on SQLite and PostgreSQL 16 ([`docs/performance.md`](docs/performance.md), `xprisk_performance.py`) |
+| 21-23 | Docker, cloud, polish | Planned |
 
 Phase 12 was the last structural gap. Before it, the storage layer was correct
 but unreachable — nothing outside `tests/test_storage.py` called it, so
@@ -1190,7 +1202,9 @@ enforces on others:
       and a rejection, after the owner creates the `xprisk-warning-approval`
       Environment with required reviewers ([`docs/ci-cd.md`](docs/ci-cd.md) §4.1, §8).
 - [ ] Validate SAFE on GitHub: a SAFE run on `main` passing the verdict and
-      reaching the `deploy` placeholder (for example with `XPRISK_SCENARIO=app`).
+      reaching the `deploy` placeholder. `app` (the hardened demo application
+      image) is now the default target set; it was SAFE locally on 2026-12-04
+      (Trivy 0, Checkov 0 failed, Gitleaks 0) but has not yet run on GitHub.
 - [ ] Require the `XPRisk verdict` check in branch protection for `main`
       ([`docs/ci-cd.md`](docs/ci-cd.md) §4.2).
 - [x] Historical analytics (Phase 17): NEW / PERSISTENT / RESOLVED / RECURRING /
@@ -1204,7 +1218,9 @@ enforces on others:
 - [ ] A severity floor, so a single CRITICAL finding cannot score SAFE. Additive
       scoring structurally cannot fix this; the repair is a new component, not a
       new constant — see [`docs/risk-model.md`](docs/risk-model.md) §7.2.
-- [ ] Performance measurement report (Phase 20)
+- [x] Performance measurement report (Phase 20): [`docs/performance.md`](docs/performance.md),
+      generated from `reports/performance_results.json` by `xprisk_performance.py`.
+      One Windows workstation, sequential requests; not a load test.
 - [ ] Containerize backend, dashboard and PostgreSQL (Phase 21)
 - [ ] Cloud deployment (Phase 22)
 

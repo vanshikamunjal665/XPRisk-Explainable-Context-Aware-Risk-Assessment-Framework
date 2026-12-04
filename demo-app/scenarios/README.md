@@ -127,7 +127,7 @@ Two observations that matter more than the counts:
    severity, so XPRisk's documented MEDIUM fallback is what runs in production,
    not only in the test suite. The 3:1 count ratio is the only signal separating
    the two scenarios. Recorded as limitation 7.3 in
-   [`docs/risk-model.md`](../../../docs/risk-model.md).
+   [`docs/risk-model.md`](../../docs/risk-model.md).
 2. **The hardened scenario still fails 8 checks.** Those are policies the
    hardened file does not attempt to satisfy, not oversights in it. Checkov's
    policy set is larger than the demo was written against, and the honest

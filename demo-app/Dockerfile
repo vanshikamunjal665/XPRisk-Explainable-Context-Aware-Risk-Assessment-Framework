@@ -9,60 +9,65 @@
 #
 # Security posture of this Dockerfile
 # ----------------------------------
-# This is the *baseline* image for Phase 2 and is written with reasonable
-# hardening: a pinned base, a multi-stage build, a non-root user and a
-# HEALTHCHECK. Phase 3 adds a deliberately weakened variant in
-# `Dockerfile.vulnerable` so that Checkov and Trivy have a controlled test case
-# whose findings are attributable to a known cause.
+# A hardened, minimal image, so that Trivy reports only what is really
+# deployed:
+#
+#   * Both stages use Chainguard's Python images, pinned by digest. The runtime
+#     image holds the Python interpreter, its shared libraries and the CA
+#     certificate bundle, and nothing else: no shell, no package manager, no
+#     pip and no setuptools.
+#   * The builder (the -dev variant, which has pip) installs the pinned
+#     requirements into a virtual environment created WITHOUT pip, so the
+#     only packages copied into the runtime are the application's own
+#     dependencies.
+#   * The application runs as Chainguard's unprivileged `nonroot` user
+#     (uid/gid 65532). Its code is owned by root and is read-only to it.
+#
+# Chainguard publishes only the `latest` tags without a subscription, which
+# currently carry Python 3.15. The digests below fix the exact images; update
+# both together (same Python minor version) and rebuild/rescan when bumping.
+#
+# Phase 3's deliberately weakened variant is
+# scenarios/insecure/Dockerfile.vulnerable, a separate controlled test case.
 # ===========================================================================
 
-# --- Stage 1: dependency resolution ---------------------------------------
-# Dependencies are installed in their own stage so that the build toolchain and
-# pip's own dependency tree are discarded before the runtime image is built.
-FROM python:3.12-slim AS builder
+# --- Stage 1: dependency installation --------------------------------------
+# cgr.dev/chainguard/python:latest-dev (Python 3.15.2), pulled 2026-12-04
+FROM cgr.dev/chainguard/python@sha256:60aaea7ad0d9aaf267599cc22b2b0bcca84daa39f3c61e451ec38d42e2148afc AS builder
 
-ENV PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+ENV PIP_NO_CACHE_DIR=1     PIP_DISABLE_PIP_VERSION_CHECK=1
 
+USER root
 WORKDIR /build
 
 COPY app/requirements.txt ./requirements.txt
 
-RUN python -m venv /opt/venv \
-    && /opt/venv/bin/pip install --upgrade pip \
-    && /opt/venv/bin/pip install -r requirements.txt
+# The venv gets no pip of its own; the builder's pip installs into it.
+RUN python -m venv --without-pip /opt/venv     && python -m pip --python /opt/venv/bin/python install --no-compile -r requirements.txt
 
 # --- Stage 2: runtime ------------------------------------------------------
-FROM python:3.12-slim AS runtime
+# cgr.dev/chainguard/python:latest (Python 3.15.2), pulled 2026-12-04
+FROM cgr.dev/chainguard/python@sha256:c6da66393406dfa90888084fa65710e7dec476370d108b1a40a7c4ee4bac7a51 AS runtime
 
-LABEL org.opencontainers.image.title="XPRisk Demo Application" \
-      org.opencontainers.image.description="Scan target for the XPRisk framework" \
-      org.opencontainers.image.version="0.1.0"
+LABEL org.opencontainers.image.title="XPRisk Demo Application"       org.opencontainers.image.description="Scan target for the XPRisk framework"       org.opencontainers.image.version="0.1.0"
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PATH="/opt/venv/bin:$PATH" \
-    DEMO_HOST=0.0.0.0 \
-    DEMO_PORT=5000 \
-    DEMO_SCENARIO=clean \
-    DEMO_ENVIRONMENT=development
-
-# Run as an unprivileged user rather than root.
-RUN groupadd --system --gid 1001 xprisk \
-    && useradd --system --uid 1001 --gid xprisk --no-create-home xprisk
+ENV PYTHONDONTWRITEBYTECODE=1     PYTHONUNBUFFERED=1     PATH="/opt/venv/bin:/usr/bin:/bin"     DEMO_HOST=0.0.0.0     DEMO_PORT=5000     DEMO_SCENARIO=clean     DEMO_ENVIRONMENT=development
 
 COPY --from=builder /opt/venv /opt/venv
 
 WORKDIR /app
-COPY --chown=xprisk:xprisk app/ ./app/
+COPY app/ ./app/
 
-USER xprisk
+# Chainguard's built-in unprivileged user (the base image has no useradd).
+USER 65532:65532
 
 EXPOSE 5000
 
-# Uses the interpreter already present in the image, so no curl or wget needs
-# to be installed just to support a health probe.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=4).status == 200 else 1)"]
+# Uses the interpreter already present in the image (there is no shell, curl
+# or wget). Exec form, so no shell is needed.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3     CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=4).status == 200 else 1)"]
 
+# The base image's ENTRYPOINT is /usr/bin/python; replace it so the command
+# below runs as written.
+ENTRYPOINT []
 CMD ["python", "-m", "app.main"]

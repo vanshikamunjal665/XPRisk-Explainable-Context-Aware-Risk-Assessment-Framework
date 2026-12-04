@@ -1,6 +1,6 @@
 # XPRisk architecture
 
-Phases 1-16. This document records the layering, the dependency rules that
+Phases 1-17 (with the Phase 20 measurements). This document records the layering, the dependency rules that
 enforce it, and — more usefully in a review — *why* each boundary exists. A
 layer diagram on its own is decoration; a boundary nobody can state a reason for
 is one that will be crossed by accident.
@@ -203,10 +203,19 @@ fan-out and per-tool status, not translation.
   once Trivy is scanning a large image.
 - **No concurrency control.** Two scans of the same commit write two deployment
   rows. Nothing deduplicates, and nothing should — each is a real event.
-- **No authentication.** Every router is open; see `api.md`, *Security*. The
-  read side (`DeploymentService`, Sprint 4) and the write side share one
-  `StorageService` per application, and each storage call opens and closes its
-  own session, so no request holds a database session.
+- **Authentication is a gate, not a user model.** Since Phase 13 every router
+  except `GET /health` sits behind one dependency (`PROTECTED_ROUTERS` in
+  `main.py`) that checks a scoped, optionally expiring bearer token and refuses
+  to start outside development/test without a credential. There are no users,
+  roles beyond `read`/`write`, sessions or JWTs (`api.md`, *Security*;
+  [`security.md`](security.md)). The read side (`DeploymentService`) and the
+  write side share one `StorageService` per application, and each storage call
+  opens and closes its own session, so no request holds a database session.
+- **Persistence dominates request time.** Measured (Phase 20), the in-memory
+  pipeline scores 679 findings in about 38 ms, while a complete
+  `POST /risk/evaluate` takes about 0.8 s on SQLite and 1.3 s on PostgreSQL,
+  almost all of it the atomic save and the lifecycle step
+  ([`performance.md`](performance.md)). Nothing batches or defers that work.
 
 The writes for one assessment are atomic (Sprint 3):
 `StorageService.save_assessment` inserts the deployment, its findings and its
@@ -240,5 +249,8 @@ asserted in the direction that fails if it regresses.
 - [`api.md`](api.md) — the HTTP surface
 - [`historical-analytics.md`](historical-analytics.md) — the finding lifecycle (Phase 17)
 - [`ci-cd.md`](ci-cd.md) — the CLI, the GitHub Actions pipeline and the deployment gate
+- [`security.md`](security.md) — the security controls end to end, and what they do not cover
+- [`performance.md`](performance.md) — measured cost of each layer (Phase 20)
+- [`calibration-methodology.md`](calibration-methodology.md) — how the model's constants must be validated (Phase 19)
 - README §4 — the same architecture, abbreviated
 - README §18 — what is built, what is planned, and what was never verified

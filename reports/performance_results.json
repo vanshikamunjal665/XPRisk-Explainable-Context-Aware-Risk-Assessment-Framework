@@ -1,0 +1,512 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-04T12:57:25+00:00",
+  "environment": {
+    "python": "3.12.10",
+    "implementation": "CPython",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "processor": "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD",
+    "logical_cpus": 16,
+    "packages": {
+      "fastapi": "0.142.2",
+      "pydantic": "2.13.5",
+      "sqlalchemy": "2.1.3"
+    }
+  },
+  "parameters": {
+    "repetitions": 30,
+    "warmup": 3,
+    "assessments": 30,
+    "read_repetitions": 30,
+    "scale_copies": [
+      1,
+      2,
+      4,
+      8
+    ],
+    "context": {
+      "environment": "production",
+      "exposure": "internet-facing",
+      "change_status": "new"
+    }
+  },
+  "not_measured": [
+    "scanner execution time",
+    "concurrent load",
+    "network latency (in-process ASGI)"
+  ],
+  "stages": {
+    "insecure": {
+      "data": "FIXTURE (recorded scanner output)",
+      "findings": 679,
+      "findings_by_tool": {
+        "trivy": 651,
+        "checkov": 24,
+        "gitleaks": 2,
+        "sonarqube": 2
+      },
+      "risk_score": 100.0,
+      "decision": "BLOCK",
+      "stages": {
+        "parse": {
+          "n": 30,
+          "median_ms": 8.973,
+          "p95_ms": 11.548,
+          "mean_ms": 9.64,
+          "min_ms": 8.239,
+          "max_ms": 16.684
+        },
+        "normalize": {
+          "n": 30,
+          "median_ms": 15.512,
+          "p95_ms": 24.548,
+          "mean_ms": 18.077,
+          "min_ms": 13.449,
+          "max_ms": 67.362
+        },
+        "score": {
+          "n": 30,
+          "median_ms": 5.36,
+          "p95_ms": 8.76,
+          "mean_ms": 5.918,
+          "min_ms": 4.626,
+          "max_ms": 9.309
+        },
+        "coverage": {
+          "n": 30,
+          "median_ms": 0.018,
+          "p95_ms": 0.021,
+          "mean_ms": 0.019,
+          "min_ms": 0.017,
+          "max_ms": 0.036
+        },
+        "explain": {
+          "n": 30,
+          "median_ms": 2.461,
+          "p95_ms": 4.247,
+          "mean_ms": 2.925,
+          "min_ms": 1.966,
+          "max_ms": 9.524
+        }
+      },
+      "total": {
+        "n": 30,
+        "median_ms": 38.023,
+        "p95_ms": 52.559,
+        "mean_ms": 39.874,
+        "min_ms": 30.61,
+        "max_ms": 85.834
+      }
+    },
+    "clean": {
+      "data": "FIXTURE (recorded scanner output)",
+      "findings": 291,
+      "findings_by_tool": {
+        "trivy": 283,
+        "checkov": 8,
+        "gitleaks": 0,
+        "sonarqube": 0
+      },
+      "risk_score": 100.0,
+      "decision": "BLOCK",
+      "stages": {
+        "parse": {
+          "n": 30,
+          "median_ms": 4.139,
+          "p95_ms": 5.237,
+          "mean_ms": 4.187,
+          "min_ms": 3.305,
+          "max_ms": 5.268
+        },
+        "normalize": {
+          "n": 30,
+          "median_ms": 6.895,
+          "p95_ms": 9.555,
+          "mean_ms": 7.128,
+          "min_ms": 5.736,
+          "max_ms": 9.772
+        },
+        "score": {
+          "n": 30,
+          "median_ms": 2.567,
+          "p95_ms": 4.745,
+          "mean_ms": 2.846,
+          "min_ms": 1.996,
+          "max_ms": 4.825
+        },
+        "coverage": {
+          "n": 30,
+          "median_ms": 0.017,
+          "p95_ms": 0.019,
+          "mean_ms": 0.018,
+          "min_ms": 0.017,
+          "max_ms": 0.02
+        },
+        "explain": {
+          "n": 30,
+          "median_ms": 1.013,
+          "p95_ms": 2.039,
+          "mean_ms": 1.163,
+          "min_ms": 0.911,
+          "max_ms": 2.059
+        }
+      },
+      "total": {
+        "n": 30,
+        "median_ms": 15.724,
+        "p95_ms": 19.167,
+        "mean_ms": 15.855,
+        "min_ms": 12.759,
+        "max_ms": 19.426
+      }
+    }
+  },
+  "scaling": [
+    {
+      "copies": 1,
+      "data": "SYNTHETIC (recorded Trivy report replicated)",
+      "findings": 651,
+      "total": {
+        "n": 30,
+        "median_ms": 36.33,
+        "p95_ms": 90.66,
+        "mean_ms": 44.548,
+        "min_ms": 30.867,
+        "max_ms": 103.245
+      },
+      "us_per_finding_median": 55.81
+    },
+    {
+      "copies": 2,
+      "data": "SYNTHETIC (recorded Trivy report replicated)",
+      "findings": 1302,
+      "total": {
+        "n": 30,
+        "median_ms": 73.962,
+        "p95_ms": 132.202,
+        "mean_ms": 80.714,
+        "min_ms": 63.617,
+        "max_ms": 134.241
+      },
+      "us_per_finding_median": 56.81
+    },
+    {
+      "copies": 4,
+      "data": "SYNTHETIC (recorded Trivy report replicated)",
+      "findings": 2604,
+      "total": {
+        "n": 30,
+        "median_ms": 204.505,
+        "p95_ms": 283.935,
+        "mean_ms": 200.171,
+        "min_ms": 143.148,
+        "max_ms": 284.712
+      },
+      "us_per_finding_median": 78.53
+    },
+    {
+      "copies": 8,
+      "data": "SYNTHETIC (recorded Trivy report replicated)",
+      "findings": 5208,
+      "total": {
+        "n": 30,
+        "median_ms": 334.989,
+        "p95_ms": 423.014,
+        "mean_ms": 353.679,
+        "min_ms": 280.916,
+        "max_ms": 468.76
+      },
+      "us_per_finding_median": 64.32
+    }
+  ],
+  "api": {
+    "sqlite": {
+      "server": "SQLite 3.49.1",
+      "evaluate": {
+        "assessments": 30,
+        "findings_per_assessment": 679,
+        "first_assessment_ms": 804.891,
+        "with_baseline": {
+          "n": 29,
+          "median_ms": 814.272,
+          "p95_ms": 988.13,
+          "mean_ms": 810.563,
+          "min_ms": 625.837,
+          "max_ms": 995.738
+        },
+        "save_assessment": {
+          "n": 30,
+          "median_ms": 403.371,
+          "p95_ms": 568.966,
+          "mean_ms": 425.215,
+          "min_ms": 254.857,
+          "max_ms": 619.741
+        },
+        "lifecycle_step": {
+          "n": 30,
+          "median_ms": 323.91,
+          "p95_ms": 468.072,
+          "mean_ms": 327.057,
+          "min_ms": 214.005,
+          "max_ms": 507.78
+        },
+        "latest_comparison_status": "COMPARED"
+      },
+      "reads_after_history": {
+        "/deployments?limit=50": {
+          "n": 30,
+          "median_ms": 10.574,
+          "p95_ms": 19.738,
+          "mean_ms": 16.505,
+          "min_ms": 8.782,
+          "max_ms": 150.841,
+          "response_bytes": 12005
+        },
+        "/deployments/{latest}": {
+          "n": 30,
+          "median_ms": 7.349,
+          "p95_ms": 9.926,
+          "mean_ms": 7.656,
+          "min_ms": 6.147,
+          "max_ms": 10.227,
+          "response_bytes": 2530
+        },
+        "/deployments/{latest}/findings?limit=100": {
+          "n": 30,
+          "median_ms": 16.509,
+          "p95_ms": 20.894,
+          "mean_ms": 16.919,
+          "min_ms": 13.381,
+          "max_ms": 20.924,
+          "response_bytes": 113824
+        },
+        "/risk/{latest}": {
+          "n": 30,
+          "median_ms": 64.618,
+          "p95_ms": 163.438,
+          "mean_ms": 77.83,
+          "min_ms": 54.869,
+          "max_ms": 166.841,
+          "response_bytes": 16362
+        },
+        "/explanation/{latest}": {
+          "n": 30,
+          "median_ms": 73.008,
+          "p95_ms": 165.305,
+          "mean_ms": 85.686,
+          "min_ms": 55.381,
+          "max_ms": 232.854,
+          "response_bytes": 8222
+        },
+        "/findings?limit=100": {
+          "n": 30,
+          "median_ms": 27.73,
+          "p95_ms": 38.32,
+          "mean_ms": 31.254,
+          "min_ms": 23.777,
+          "max_ms": 122.281,
+          "response_bytes": 127207
+        },
+        "/trends": {
+          "n": 30,
+          "median_ms": 12.06,
+          "p95_ms": 16.002,
+          "mean_ms": 12.632,
+          "min_ms": 10.25,
+          "max_ms": 17.127,
+          "response_bytes": 6022
+        },
+        "/analytics/overview": {
+          "n": 30,
+          "median_ms": 34.511,
+          "p95_ms": 48.517,
+          "mean_ms": 36.368,
+          "min_ms": 30.221,
+          "max_ms": 53.948,
+          "response_bytes": 794
+        },
+        "/analytics/findings/lifecycle?limit=50": {
+          "n": 30,
+          "median_ms": 12.449,
+          "p95_ms": 14.258,
+          "mean_ms": 12.533,
+          "min_ms": 10.747,
+          "max_ms": 15.142,
+          "response_bytes": 27631
+        },
+        "/analytics/risk-trends": {
+          "n": 30,
+          "median_ms": 22.01,
+          "p95_ms": 28.518,
+          "mean_ms": 25.248,
+          "min_ms": 17.521,
+          "max_ms": 118.083,
+          "response_bytes": 16354
+        },
+        "/analytics/scanners": {
+          "n": 30,
+          "median_ms": 41.086,
+          "p95_ms": 64.571,
+          "mean_ms": 45.363,
+          "min_ms": 35.788,
+          "max_ms": 83.276,
+          "response_bytes": 11704
+        },
+        "/analytics/assessments/{latest}/comparison": {
+          "n": 30,
+          "median_ms": 26.891,
+          "p95_ms": 44.011,
+          "mean_ms": 28.091,
+          "min_ms": 20.649,
+          "max_ms": 59.008,
+          "response_bytes": 41583
+        }
+      }
+    },
+    "postgresql": {
+      "server": "PostgreSQL 16.2",
+      "evaluate": {
+        "assessments": 30,
+        "findings_per_assessment": 679,
+        "first_assessment_ms": 1203.998,
+        "with_baseline": {
+          "n": 29,
+          "median_ms": 1294.163,
+          "p95_ms": 1445.961,
+          "mean_ms": 1317.453,
+          "min_ms": 1085.145,
+          "max_ms": 1608.751
+        },
+        "save_assessment": {
+          "n": 30,
+          "median_ms": 397.451,
+          "p95_ms": 572.042,
+          "mean_ms": 422.739,
+          "min_ms": 329.237,
+          "max_ms": 577.672
+        },
+        "lifecycle_step": {
+          "n": 30,
+          "median_ms": 822.342,
+          "p95_ms": 958.014,
+          "mean_ms": 818.797,
+          "min_ms": 505.547,
+          "max_ms": 988.11
+        },
+        "latest_comparison_status": "COMPARED"
+      },
+      "reads_after_history": {
+        "/deployments?limit=50": {
+          "n": 30,
+          "median_ms": 16.668,
+          "p95_ms": 22.413,
+          "mean_ms": 17.079,
+          "min_ms": 12.87,
+          "max_ms": 22.843,
+          "response_bytes": 12005
+        },
+        "/deployments/{latest}": {
+          "n": 30,
+          "median_ms": 7.803,
+          "p95_ms": 10.818,
+          "mean_ms": 8.063,
+          "min_ms": 5.921,
+          "max_ms": 11.034,
+          "response_bytes": 2530
+        },
+        "/deployments/{latest}/findings?limit=100": {
+          "n": 30,
+          "median_ms": 19.736,
+          "p95_ms": 23.241,
+          "mean_ms": 20.025,
+          "min_ms": 16.1,
+          "max_ms": 24.566,
+          "response_bytes": 113824
+        },
+        "/risk/{latest}": {
+          "n": 30,
+          "median_ms": 79.607,
+          "p95_ms": 190.142,
+          "mean_ms": 99.477,
+          "min_ms": 68.251,
+          "max_ms": 212.135,
+          "response_bytes": 16362
+        },
+        "/explanation/{latest}": {
+          "n": 30,
+          "median_ms": 80.852,
+          "p95_ms": 177.9,
+          "mean_ms": 95.46,
+          "min_ms": 71.121,
+          "max_ms": 180.517,
+          "response_bytes": 8222
+        },
+        "/findings?limit=100": {
+          "n": 30,
+          "median_ms": 42.059,
+          "p95_ms": 72.441,
+          "mean_ms": 45.668,
+          "min_ms": 35.659,
+          "max_ms": 79.148,
+          "response_bytes": 127207
+        },
+        "/trends": {
+          "n": 30,
+          "median_ms": 14.748,
+          "p95_ms": 18.966,
+          "mean_ms": 15.157,
+          "min_ms": 11.631,
+          "max_ms": 19.324,
+          "response_bytes": 6022
+        },
+        "/analytics/overview": {
+          "n": 30,
+          "median_ms": 31.156,
+          "p95_ms": 39.423,
+          "mean_ms": 36.548,
+          "min_ms": 28.146,
+          "max_ms": 170.714,
+          "response_bytes": 794
+        },
+        "/analytics/findings/lifecycle?limit=50": {
+          "n": 30,
+          "median_ms": 17.322,
+          "p95_ms": 19.957,
+          "mean_ms": 17.078,
+          "min_ms": 13.935,
+          "max_ms": 20.163,
+          "response_bytes": 27631
+        },
+        "/analytics/risk-trends": {
+          "n": 30,
+          "median_ms": 26.781,
+          "p95_ms": 32.986,
+          "mean_ms": 27.23,
+          "min_ms": 22.51,
+          "max_ms": 36.169,
+          "response_bytes": 16354
+        },
+        "/analytics/scanners": {
+          "n": 30,
+          "median_ms": 40.305,
+          "p95_ms": 46.461,
+          "mean_ms": 40.225,
+          "min_ms": 33.653,
+          "max_ms": 50.546,
+          "response_bytes": 11703
+        },
+        "/analytics/assessments/{latest}/comparison": {
+          "n": 30,
+          "median_ms": 27.103,
+          "p95_ms": 34.819,
+          "mean_ms": 27.903,
+          "min_ms": 24.734,
+          "max_ms": 43.904,
+          "response_bytes": 41583
+        }
+      }
+    }
+  },
+  "duration_s": 123.2
+}

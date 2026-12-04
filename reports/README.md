@@ -1,7 +1,8 @@
 # Generated Reports
 
 This directory holds **generated** output and is git-ignored (see `.gitignore`),
-with the exception of this file and `.gitkeep`.
+with the exception of this file, `.gitkeep` and the two research artefacts
+marked **Committed** below.
 
 | File | Produced by | Notes |
 |---|---|---|
@@ -10,7 +11,7 @@ with the exception of this file and `.gitkeep`.
 | `checkov-report.json` | Checkov | Native Checkov JSON, unmodified |
 | `sonar-report.json` | XPRisk SonarQube client | Raw API response, unmodified |
 | `scan-<deployment_id>.json` | XPRisk | Full scan record: status, timings, normalized findings, contributions |
-| `performance.json` | XPRisk | Phase 15+ scanner and stage timings |
+| `performance_results.json` | `xprisk_performance.py` | Phase 20 measurements. **Committed**: the source of the tables in `docs/performance.md`, which `tests/test_performance.py` regenerates and compares. Machine-specific timings, so it is not checked for staleness |
 | `comparative_study_results.json` | `xprisk_comparative.py` | Phase 9. **Committed** — see below |
 
 ## `comparative_study_results.json` is committed

@@ -4,8 +4,13 @@
 |---|---|---|
 | [`risk-model.md`](risk-model.md) | 9 | **The research core.** Severity weights, context multipliers, the normalization curve and the decision thresholds, each with its rationale, worked examples, sensitivity notes and an explicit statement of what is *not* claimed. |
 | [`architecture.md`](architecture.md) | 1-14 | Layer diagram, dependency rules and the rationale for each separation. |
+| [`phase-3-controlled-test-cases.md`](phase-3-controlled-test-cases.md) | 3 | The deliberately insecure and hardened demonstration targets (secrets, container, IaC) and what each scanner is expected to find. |
+| [`ci-cd.md`](ci-cd.md) | 15-16 | The CLI, the GitHub Actions pipeline, scan targets and scenarios, the deployment gate and its exit codes, repository configuration and the GitHub test plan. |
 | [`api.md`](api.md) | 13 | Endpoint reference beyond the auto-generated OpenAPI docs. |
 | [`historical-analytics.md`](historical-analytics.md) | 17 | Finding lifecycle (NEW, PERSISTENT, RESOLVED, RECURRING, UNKNOWN), comparison compatibility rules, storage, endpoints and limitations. |
+| [`calibration-methodology.md`](calibration-methodology.md) | 19 | How the model's constants must be calibrated against labelled outcomes (data, analysis plan, threats to validity), and the research limitations that apply until then. Protocol only: no study has been run. |
+| [`security.md`](security.md) | 13-16 | The security controls end to end (API authentication, provenance, fail-closed coverage, CI supply chain, secrets, the demo image) and the known gaps. |
+| [`performance.md`](performance.md) | 20 | Measured time of each pipeline stage, scaling with finding count, end-to-end `POST /risk/evaluate` and read endpoints on SQLite and PostgreSQL, with the method and its limits. |
 
 ## Validation status (2026-12-04, after Phase 17)
 
@@ -51,7 +56,7 @@ evidence for the written phases:
 | 4. Comparative study | `risk_engine/strategies.py` (pluggable aggregation) and the Phase 19 report |
 | 5. Design and development | This directory, plus module-level docstrings |
 | 6. Implementation | The repository itself |
-| 7. Results | Phase 19 and Phase 20 reports |
+| 7. Results | Phase 19 protocol, [`calibration-methodology.md`](calibration-methodology.md) (study not run), and the Phase 20 report, [`performance.md`](performance.md) |
 
 ## A note on honesty in documentation
 

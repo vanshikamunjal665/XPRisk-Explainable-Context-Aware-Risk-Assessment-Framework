@@ -167,3 +167,6 @@ scan-out/
 scans/
 assessment/
 xprisk-assessment.json
+# Phase 20 performance measurements: a tracked research artefact cited by
+# docs/performance.md, whose tables tests/test_performance.py regenerates.
+!reports/performance_results.json

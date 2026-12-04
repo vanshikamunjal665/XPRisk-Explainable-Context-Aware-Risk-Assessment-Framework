@@ -1200,3 +1200,25 @@ def test_the_readiness_probe_fails_when_nothing_answers(monkeypatch):
     monkeypatch.setattr(wait.time, "sleep", lambda s: None)
     assert wait.main(["--once"]) == 1
     assert wait.main(["--timeout", "0"]) == 1
+
+
+@pytest.mark.unit
+def test_charts_and_tables_use_a_width_streamlit_accepts():
+    """Regression: ``width=None`` raised StreamlitInvalidWidthError and broke every view.
+
+    ``st.plotly_chart`` and ``st.dataframe`` must pass ``width="stretch"`` (the
+    supported replacement for ``use_container_width=True``), never None or the
+    deprecated flag.
+    """
+
+    calls = []
+    for path in sorted((Path(__file__).resolve().parent.parent / "dashboard").rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and getattr(node.func, "attr", None) in {"plotly_chart", "dataframe"}:
+                keywords = {k.arg: k.value for k in node.keywords}
+                calls.append((path.name, node.lineno, keywords))
+                assert "use_container_width" not in keywords, f"{path.name}:{node.lineno} uses use_container_width"
+                width = keywords.get("width")
+                assert isinstance(width, ast.Constant) and width.value == "stretch", \
+                    f"{path.name}:{node.lineno} passes width={ast.unparse(width) if width else 'nothing'}"
+    assert len(calls) >= 30, "the guard must actually find the dashboard's charts and tables"
