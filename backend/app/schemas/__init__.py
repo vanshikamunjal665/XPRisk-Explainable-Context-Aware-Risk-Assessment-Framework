@@ -1,18 +1,23 @@
 """Pydantic request and response schemas for the HTTP API.
 
-One module exists: :mod:`backend.app.schemas.scan`, which validates the body of
-``POST /scan`` and types its response. The remaining schemas named below belong
-to endpoints that do not exist yet, so they are the design rather than code, and
-are deliberately not written speculatively.
+Modules: ``scan`` (``POST /scan``), ``risk`` (``GET /risk/{id}``,
+``POST /risk/evaluate``), ``deployments``, ``explanations``, ``trends`` and
+``common`` (error and pagination shapes). A schema for the planned
+cross-deployment ``GET /findings`` search is not written speculatively.
 
 ================================  ========  ======================================
 Schema                            Status    For
 ================================  ========  ======================================
 ``ScanContext``                   **done**  ``POST /scan`` - deployment context
 ``ScanRequest``                   **done**  ``POST /scan`` - body
-``ScanResponse``                  **done**  ``POST /scan`` - response
-``DeploymentContextRequest``      planned   ``POST /risk/evaluate``
-``FindingInput``                  planned   ``POST /risk/evaluate``
+``ScanResponse``                  **done**  ``POST /scan``, ``POST /risk/evaluate`` - response
+``EvaluateRiskRequest``           **done**  ``POST /risk/evaluate`` - body
+``RiskResponse``                  **done**  ``GET /risk/{id}``
+``DeploymentPage`` / ``Detail``   **done**  ``GET /deployments[/{id}]``
+``FindingPage``                   **done**  ``GET /deployments/{id}/findings``
+``ExplanationResponse``           **done**  ``GET /explanation/{id}``
+``TrendResponse``                 **done**  ``GET /trends``
+``FindingSearch``                 planned   ``GET /findings``
 ================================  ========  ======================================
 
 Separation from the ORM

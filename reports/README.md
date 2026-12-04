@@ -17,10 +17,15 @@ with the exception of this file and `.gitkeep`.
 
 This file is the exception to the rule below, and deliberately so.
 
-It holds the Phase 9 comparative study: the same finding sets scored under
-three policies (severity-only, severity + category, context-aware) across four
-deployment contexts. It is small, fully deterministic, contains no paths or
-digests, and it is **evidence for a claim made in `docs/risk-model.md` §9**.
+It holds the comparative study (report version 2, rebuilt in Sprint 2 / A6): nine
+finding sets scored under four policies across four deployment contexts. The
+policies are a severity-only score (S), a context-neutral severity × category
+score (C), the production context-aware XPRisk score (X) and a severity gate (G),
+plus label-free metrics. It is small, fully deterministic, written with LF line
+endings, contains no paths or digests, and it is **evidence for the claims made in
+`docs/risk-model.md` §9**. `python xprisk_comparative.py --check` exits non-zero
+if it is stale, and `tests/test_comparative_study.py` checks it against both a
+fresh run and the §9 tables.
 
 That last point is why it is tracked. Methodology Step 4 requires a comparative
 analysis, and an analysis whose numbers cannot be checked is an assertion rather

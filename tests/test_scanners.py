@@ -7,6 +7,7 @@ SonarQube server is required. Fixture paths are labelled fixture-only.
 from __future__ import annotations
 
 import json
+import ntpath
 import os
 import re
 import shutil
@@ -53,6 +54,7 @@ def _completed(rc: int, stdout: str = "", stderr: str = "") -> subprocess.Comple
 # parse helpers
 # --------------------------------------------------------------------------
 
+@pytest.mark.unit
 def test_parse_json_rejects_empty_and_invalid():
     with pytest.raises(ValueError):
         parse_json_object_or_list("")
@@ -64,6 +66,9 @@ def test_parse_json_rejects_empty_and_invalid():
 # Gitleaks
 # --------------------------------------------------------------------------
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_gitleaks_parse_findings():
     findings = parse_gitleaks_report((FIX / "gitleaks/secrets_detected.json").read_text())
     # Both rule ids come from a verified `gitleaks dir` run (8.30.1) against
@@ -75,6 +80,7 @@ def test_gitleaks_parse_findings():
     assert all(f.file == "demo-app/scenarios/insecure/secrets/fake_secrets.env" for f in findings)
 
 
+@pytest.mark.unit
 def test_gitleaks_dir_mode_passes_target_positionally(monkeypatch):
     """`gitleaks dir` takes a positional path, not `--source`.
 
@@ -105,10 +111,14 @@ def test_gitleaks_dir_mode_passes_target_positionally(monkeypatch):
     )
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_gitleaks_parse_clean():
     assert parse_gitleaks_report((FIX / "gitleaks/secrets_clean.json").read_text()) == []
 
 
+@pytest.mark.unit
 def test_gitleaks_parse_malformed_and_non_list():
     with pytest.raises(ValueError):
         parse_gitleaks_report("{not a list}")
@@ -116,6 +126,7 @@ def test_gitleaks_parse_malformed_and_non_list():
         parse_gitleaks_report('{"a": 1}')
 
 
+@pytest.mark.unit
 def test_gitleaks_missing_executable(monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError()))
     result = GitleaksScanner(executable="gitleaks-nope").scan(".")
@@ -123,6 +134,7 @@ def test_gitleaks_missing_executable(monkeypatch):
     assert result.data_origin is DataOrigin.REAL
 
 
+@pytest.mark.unit
 def test_gitleaks_failure_and_timeout(monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: _completed(2, stderr="boom"))
     assert GitleaksScanner().scan(".").status is ScannerStatus.FAILED
@@ -132,6 +144,9 @@ def test_gitleaks_failure_and_timeout(monkeypatch):
     assert GitleaksScanner(timeout=1).scan(".").status is ScannerStatus.TIMEOUT
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_gitleaks_real_success_with_leaks(monkeypatch):
     report = (FIX / "gitleaks/secrets_detected.json").read_text()
     captured = {}
@@ -151,6 +166,8 @@ def test_gitleaks_real_success_with_leaks(monkeypatch):
     assert "--report-format" in captured["argv"]
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
 def test_gitleaks_fixture_is_labelled():
     result = GitleaksScanner().scan_fixture(FIX / "gitleaks/secrets_detected.json")
     assert result.data_origin is DataOrigin.FIXTURE
@@ -161,6 +178,9 @@ def test_gitleaks_fixture_is_labelled():
 # Trivy
 # --------------------------------------------------------------------------
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_trivy_parse_real_fixture():
     """The committed Trivy fixture is a complete, untruncated real scan.
 
@@ -206,6 +226,7 @@ def test_trivy_parse_real_fixture():
     }
 
 
+@pytest.mark.unit
 def test_trivy_fixture_absent_fix_version_becomes_none():
     """A real scan contains advisories with no fix published yet.
 
@@ -236,6 +257,9 @@ def test_trivy_fixture_absent_fix_version_becomes_none():
     assert parse_trivy_report(unfixed)[0].fixed_version is None
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_trivy_clean_fixture_is_real_not_empty():
     """The 'clean' image is newer but not vulnerability-free.
 
@@ -255,6 +279,7 @@ def test_trivy_clean_fixture_is_real_not_empty():
     assert all(f.target.startswith("xprisk-clean:demo") or f.target == "Python" for f in findings)
 
 
+@pytest.mark.unit
 def test_trivy_parse_empty_and_malformed():
     empty = json.dumps({"Results": [{"Target": "x", "Type": "debian", "Vulnerabilities": []}]})
     assert parse_trivy_report(empty) == []
@@ -262,11 +287,13 @@ def test_trivy_parse_empty_and_malformed():
         parse_trivy_report("[1,2]")
 
 
+@pytest.mark.unit
 def test_trivy_missing_executable(monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError()))
     assert TrivyScanner().scan_image("img:1").status is ScannerStatus.UNAVAILABLE
 
 
+@pytest.mark.unit
 def test_trivy_failure_and_malformed_output(monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: _completed(1, stderr="err"))
     assert TrivyScanner().scan_image("img:1").status is ScannerStatus.FAILED
@@ -274,6 +301,8 @@ def test_trivy_failure_and_malformed_output(monkeypatch):
     assert TrivyScanner().scan_image("img:1").status is ScannerStatus.MALFORMED
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
 def test_trivy_real_success(monkeypatch):
     stdout = (FIX / "trivy/sample_image_scan.json").read_text()
     captured = {}
@@ -289,6 +318,7 @@ def test_trivy_real_success(monkeypatch):
     assert captured["argv"][:2] == ["trivy", "image"]
 
 
+@pytest.mark.unit
 def test_trivy_scan_image_passes_image_as_positional(monkeypatch):
     """`trivy image <name>` takes the image as a positional final argument."""
     captured = {}
@@ -303,6 +333,8 @@ def test_trivy_scan_image_passes_image_as_positional(monkeypatch):
     assert "--input" not in captured["argv"]
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
 def test_trivy_local_image_uses_docker_save_then_input(monkeypatch):
     """Local images go via `docker save` + `trivy image --input`.
 
@@ -341,6 +373,7 @@ def test_trivy_local_image_uses_docker_save_then_input(monkeypatch):
     assert "xprisk-vulnerable:demo" not in trivy_argv
 
 
+@pytest.mark.unit
 def test_trivy_local_image_cleans_up_tarball(monkeypatch, tmp_path):
     seen = {}
 
@@ -375,6 +408,7 @@ def test_trivy_local_image_cleans_up_tarball(monkeypatch, tmp_path):
     shutil.rmtree(seen["tmpdir"], ignore_errors=True)
 
 
+@pytest.mark.unit
 def test_trivy_local_image_docker_save_failures(monkeypatch):
     # docker binary absent -> UNAVAILABLE, not FAILED
     monkeypatch.setattr(
@@ -398,12 +432,14 @@ def test_trivy_local_image_docker_save_failures(monkeypatch):
     assert TrivyScanner(timeout=1).scan_local_image("xprisk:vuln").status is ScannerStatus.TIMEOUT
 
 
+@pytest.mark.unit
 def test_trivy_local_image_rejects_empty_target():
     r = TrivyScanner().scan_local_image("   ")
     assert r.status is ScannerStatus.FAILED
     assert "image target is required" in r.error
 
 
+@pytest.mark.unit
 def test_trivy_local_image_target_is_not_the_ephemeral_tarball(monkeypatch):
     """`--input` makes Trivy report the tarball as the target.
 
@@ -454,6 +490,7 @@ def test_trivy_local_image_target_is_not_the_ephemeral_tarball(monkeypatch):
     assert target.endswith("(debian 11.2)")
 
 
+@pytest.mark.unit
 def test_trivy_local_image_ids_are_stable_across_runs(monkeypatch):
     """Two scans of the same image must produce identical finding ids."""
 
@@ -490,6 +527,8 @@ def test_trivy_local_image_ids_are_stable_across_runs(monkeypatch):
     assert ids[0] == ids[1]
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
 def test_trivy_fixture_labelled():
     assert TrivyScanner().scan_fixture(FIX / "trivy/sample_image_scan.json").data_origin is DataOrigin.FIXTURE
 
@@ -498,6 +537,9 @@ def test_trivy_fixture_labelled():
 # Checkov
 # --------------------------------------------------------------------------
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_checkov_parse_real_fixture():
     """The committed Checkov fixture is a complete real run.
 
@@ -529,6 +571,9 @@ def test_checkov_parse_real_fixture():
     assert security_group.file_path == "\\main.tf"
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_checkov_secure_fixture_is_real_not_empty():
     """The hardened scenario still fails some checks.
 
@@ -558,6 +603,7 @@ def test_checkov_secure_fixture_is_real_not_empty():
     assert all(f.severity is None for f in findings)
 
 
+@pytest.mark.unit
 def test_checkov_parse_empty_and_malformed():
     empty = json.dumps([{"check_type": "terraform", "results": {"failed_checks": []}}])
     assert parse_checkov_report(empty) == []
@@ -565,11 +611,15 @@ def test_checkov_parse_empty_and_malformed():
         parse_checkov_report('{"results": "nope"}')
 
 
+@pytest.mark.unit
 def test_checkov_missing_executable(monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError()))
     assert CheckovScanner().scan(".").status is ScannerStatus.UNAVAILABLE
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_checkov_failure_and_success_rc1(monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: _completed(3, stderr="crash"))
     assert CheckovScanner().scan(".").status is ScannerStatus.FAILED
@@ -581,10 +631,14 @@ def test_checkov_failure_and_success_rc1(monkeypatch):
     assert len(result.findings) == 24
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
 def test_checkov_fixture_labelled():
     assert CheckovScanner().scan_fixture(FIX / "checkov/terraform_insecure.json").data_origin is DataOrigin.FIXTURE
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
 def test_checkov_argv_shape(monkeypatch):
     """Pin the Checkov argument vector.
 
@@ -632,6 +686,7 @@ def test_checkov_argv_shape(monkeypatch):
 # Windows executable resolution (scanners.base.resolve_executable)
 # --------------------------------------------------------------------------
 
+@pytest.mark.unit
 def test_resolve_executable_leaves_real_binaries_alone(monkeypatch):
     """A genuine executable must reach subprocess.run exactly as given.
 
@@ -643,6 +698,7 @@ def test_resolve_executable_leaves_real_binaries_alone(monkeypatch):
     assert resolve_executable(argv) is argv
 
 
+@pytest.mark.unit
 def test_resolve_executable_leaves_missing_names_alone(monkeypatch):
     """An unresolvable name is passed through so the caller reports UNAVAILABLE.
 
@@ -654,6 +710,7 @@ def test_resolve_executable_leaves_missing_names_alone(monkeypatch):
     assert resolve_executable(argv) is argv
 
 
+@pytest.mark.unit
 @pytest.mark.skipif(os.name != "nt", reason="PATHEXT shim resolution is Windows-only")
 def test_resolve_executable_routes_cmd_shim_through_comspec(monkeypatch):
     """A pip-installed Python CLI is a .cmd shim, which CreateProcess cannot run.
@@ -675,6 +732,7 @@ def test_resolve_executable_routes_cmd_shim_through_comspec(monkeypatch):
     assert out[4:] == ["-d", "iac", "-o", "json"]
 
 
+@pytest.mark.unit
 @pytest.mark.skipif(os.name != "nt", reason="PATHEXT shim resolution is Windows-only")
 def test_resolve_executable_is_a_noop_off_windows(monkeypatch):
     monkeypatch.setattr(os, "name", "posix")
@@ -683,8 +741,12 @@ def test_resolve_executable_is_a_noop_off_windows(monkeypatch):
     assert resolve_executable(argv) is argv
 
 
+@pytest.mark.unit
 def test_run_command_uses_resolved_argv(monkeypatch):
     """run_command must actually pass the rewritten argv to subprocess.run."""
+    # The shim rewrite only happens on Windows; simulate it so this runs (and
+    # guards the same code) on Linux CI runners too.
+    monkeypatch.setattr(os, "name", "nt")
     monkeypatch.setattr(shutil, "which", lambda name: r"C:\proj\.venv\Scripts\checkov.CMD")
     monkeypatch.setenv("COMSPEC", r"C:\WINDOWS\system32\cmd.exe")
     captured = {}
@@ -715,6 +777,7 @@ def test_run_command_uses_resolved_argv(monkeypatch):
 # notice. These tests pin the fallback.
 
 
+@pytest.mark.unit
 @pytest.mark.skipif(os.name != "nt", reason="Windows script-directory layout")
 def test_locate_executable_falls_back_to_the_running_interpreter(monkeypatch, tmp_path):
     monkeypatch.setattr(shutil, "which", lambda name: None)
@@ -724,6 +787,7 @@ def test_locate_executable_falls_back_to_the_running_interpreter(monkeypatch, tm
     assert _locate_executable("checkov") == str(tmp_path / "checkov.cmd")
 
 
+@pytest.mark.unit
 @pytest.mark.skipif(os.name != "nt", reason="Windows script-directory layout")
 def test_locate_executable_prefers_path_over_the_scripts_directory(monkeypatch, tmp_path):
     """A genuinely installed tool must win over the environment-local one."""
@@ -735,6 +799,7 @@ def test_locate_executable_prefers_path_over_the_scripts_directory(monkeypatch, 
     assert _locate_executable("checkov") == r"C:\tools\checkov.exe"
 
 
+@pytest.mark.unit
 @pytest.mark.skipif(os.name != "nt", reason="Windows script-directory layout")
 def test_locate_executable_still_reports_genuinely_absent_tools(monkeypatch, tmp_path):
     monkeypatch.setattr(shutil, "which", lambda name: None)
@@ -743,6 +808,7 @@ def test_locate_executable_still_reports_genuinely_absent_tools(monkeypatch, tmp
     assert _locate_executable("definitely-not-installed-xyz") is None
 
 
+@pytest.mark.unit
 @pytest.mark.skipif(os.name != "nt", reason="Windows script-directory layout")
 def test_resolve_executable_routes_a_local_shim_through_comspec(monkeypatch, tmp_path):
     monkeypatch.setattr(shutil, "which", lambda name: None)
@@ -756,6 +822,7 @@ def test_resolve_executable_routes_a_local_shim_through_comspec(monkeypatch, tmp
     assert out[4:] == ["-d", "iac", "-o", "json"]
 
 
+@pytest.mark.unit
 def test_shim_child_env_puts_the_shim_directory_first(monkeypatch):
     """The shim finds its own interpreter, not the system one.
 
@@ -772,10 +839,12 @@ def test_shim_child_env_puts_the_shim_directory_first(monkeypatch):
 
     env = _shim_child_env(argv)
     assert env is not None
-    assert env["PATH"].split(os.pathsep)[0] == r"C:\proj\.venv\Scripts"
+    # A Windows PATH is ";"-separated whatever the host OS (os.pathsep is ":" on Linux).
+    assert env["PATH"].split(ntpath.pathsep)[0] == r"C:\proj\.venv\Scripts"
     assert r"C:\Python312" in env["PATH"]
 
 
+@pytest.mark.unit
 def test_shim_child_env_is_not_applied_to_native_binaries():
     """gitleaks.exe and trivy.exe must inherit the environment untouched."""
 
@@ -783,7 +852,9 @@ def test_shim_child_env_is_not_applied_to_native_binaries():
     assert _shim_child_env(["C:\\tools\\trivy.exe", "image", "--input", "x.tar"]) is None
 
 
+@pytest.mark.unit
 def test_run_command_passes_the_shim_environment(monkeypatch):
+    monkeypatch.setattr(os, "name", "nt")  # simulate Windows, as above
     monkeypatch.setattr(shutil, "which", lambda name: r"C:\proj\.venv\Scripts\checkov.CMD")
     monkeypatch.setenv("COMSPEC", r"C:\WINDOWS\system32\cmd.exe")
     captured = {}
@@ -796,13 +867,15 @@ def test_run_command_passes_the_shim_environment(monkeypatch):
     run_command(["checkov", "--version"], timeout=5)
 
     assert captured["env"] is not None
-    assert captured["env"]["PATH"].split(os.pathsep)[0] == r"C:\proj\.venv\Scripts"
+    assert captured["env"]["PATH"].split(ntpath.pathsep)[0] == r"C:\proj\.venv\Scripts"
 
 
 # --------------------------------------------------------------------------
 # SonarQube
 # --------------------------------------------------------------------------
 
+@pytest.mark.unit
+@pytest.mark.fixture
 def test_sonarqube_parse_and_severity_mapping():
     payload = json.loads((FIX / "sonarqube/issues_sample.json").read_text())
     findings = parse_issues_payload(payload)
@@ -812,10 +885,12 @@ def test_sonarqube_parse_and_severity_mapping():
     assert findings[1].line is None
 
 
+@pytest.mark.unit
 def test_sonarqube_severity_map_is_predictable():
     assert set(SEVERITY_MAP) == {"BLOCKER", "CRITICAL", "MAJOR", "MINOR", "INFO"}
 
 
+@pytest.mark.unit
 def test_sonarqube_malformed_payload():
     with pytest.raises(ValueError):
         parse_issues_payload(["not", "a", "dict"])
@@ -853,6 +928,7 @@ class _FakeClient:
         pass
 
 
+@pytest.mark.unit
 def test_sonarqube_fetch_success_and_pagination():
     page1 = _FakeResponse(200, {"total": 501, "issues": [{"rule": "r", "severity": "MAJOR"}]})
     page2 = _FakeResponse(200, {"total": 501, "issues": [{"rule": "r2", "severity": "INFO"}]})
@@ -864,6 +940,7 @@ def test_sonarqube_fetch_success_and_pagination():
     assert client.calls == 2  # paginated
 
 
+@pytest.mark.unit
 def test_sonarqube_auth_failure_and_unavailable():
     scanner = SonarQubeScanner(url="http://x", project_key="p", token="t", client=_FakeClient([_FakeResponse(401)]))
     assert scanner.fetch().status is ScannerStatus.FAILED
@@ -878,6 +955,8 @@ def test_sonarqube_auth_failure_and_unavailable():
     assert scanner.fetch().status is ScannerStatus.UNAVAILABLE
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
 def test_sonarqube_fixture_labelled_and_clean():
     result = SonarQubeScanner().scan_fixture(FIX / "sonarqube/issues_sample.json")
     assert result.data_origin is DataOrigin.FIXTURE

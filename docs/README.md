@@ -5,6 +5,39 @@
 | [`risk-model.md`](risk-model.md) | 9 | **The research core.** Severity weights, context multipliers, the normalization curve and the decision thresholds, each with its rationale, worked examples, sensitivity notes and an explicit statement of what is *not* claimed. |
 | [`architecture.md`](architecture.md) | 1-14 | Layer diagram, dependency rules and the rationale for each separation. |
 | [`api.md`](api.md) | 13 | Endpoint reference beyond the auto-generated OpenAPI docs. |
+| [`historical-analytics.md`](historical-analytics.md) | 17 | Finding lifecycle (NEW, PERSISTENT, RESOLVED, RECURRING, UNKNOWN), comparison compatibility rules, storage, endpoints and limitations. |
+
+## Validation status (2026-12-04, after Phase 17)
+
+Measured on Windows, Python 3.12, Streamlit 1.65.0, httpx 0.28.1:
+
+- Full suite on SQLite: 1256 passed, 266 skipped (265 PostgreSQL cases without
+  `XPRISK_TEST_POSTGRES_URL`, 1 symlink case this Windows account cannot run),
+  0 failed. The same suite with a local PostgreSQL 16 server earlier the same day
+  (before the CORS tests were added): 1515 passed, 2 skipped, 0 failed.
+- `python xprisk_comparative.py --check`: the stored results match a fresh run.
+- Dashboard: all seven views, and every Historical Analytics section, render on
+  Streamlit 1.65 against a running API.
+
+Changes in this review:
+
+- **Dashboard widths.** Charts and tables use `width="stretch"`. A short-lived
+  edit to `width=None` was reverted: Streamlit 1.65 rejects it
+  (`StreamlitInvalidWidthError`), which failed 26 dashboard tests. Streamlit
+  older than about 1.46 is not supported.
+- **Dependencies.** `streamlit>=1.40,<2.0` and `httpx>=0.27,<1.0`, unchanged
+  from the last commit; temporary tighter pins (`streamlit<1.50`,
+  `streamlit==1.40.0`, `httpx<0.28`) were removed.
+- **CORS.** `CORSMiddleware` reads `CORS_ORIGINS`. Only explicitly listed origins
+  are allowed; a `*` entry is ignored with a warning; credentials mode is off
+  (authentication is a Bearer header, not a cookie). CORS never bypasses the
+  token check (`test_cors_never_bypasses_the_token_check`).
+- **Settings.** `populate_by_name=True` on `AppSettings` has no effect on which
+  environment variables are read and is not needed for constructing settings by
+  field name; it is harmless and was left in place.
+
+Not verified here: GitHub Actions (including the PostgreSQL job) has not run
+this work; live scanners other than through recorded fixtures were not run.
 
 ## Reporting artifacts
 

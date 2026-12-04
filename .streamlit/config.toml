@@ -1,0 +1,21 @@
+# XPRisk dashboard theme (read when Streamlit runs from the repository root).
+# The accent is blue on purpose: red, amber and green are reserved for the
+# BLOCK / WARNING / SAFE decisions, so no control may borrow those colours.
+
+[theme]
+base = "light"
+primaryColor = "#2563EB"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F1F5F9"
+textColor = "#0F172A"
+
+[browser]
+gatherUsageStats = false
+
+[server]
+# Local use only: the API behind the dashboard has no authentication.
+address = "127.0.0.1"
+
+[client]
+# Hide the "Deploy" button and developer menu entries.
+toolbarMode = "minimal"

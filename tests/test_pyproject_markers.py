@@ -78,6 +78,18 @@ def _select_count(marker: str) -> int:
     return code is the interesting case, not a crash.
     """
 
+    return len(_selected_ids(marker))
+
+
+def _selected_ids(marker: str) -> list[str]:
+    """Node ids ``-m <marker>`` collects.
+
+    The summary line alone is not enough: a partial selection prints
+    ``575/1112 tests collected``, and matching ``(\\d+) tests? collected`` read
+    that as 1112, the whole suite. Counting the listed node ids cannot confuse
+    the two.
+    """
+
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q",
          "--collect-only", "-m", marker],
@@ -88,8 +100,10 @@ def _select_count(marker: str) -> int:
     )
     output = result.stdout + result.stderr
     assert result.returncode in (0, 5), output
-    match = re.search(r"(\d+) tests? collected", output)
-    return int(match.group(1)) if match else 0
+    ids = [line.strip() for line in result.stdout.splitlines() if "::" in line and line.strip().startswith("tests")]
+    summary = re.search(r"(\d+)(?:/\d+)? tests? collected", output)
+    assert (summary is None and not ids) or (summary and int(summary.group(1)) == len(ids)), output[-2000:]
+    return ids
 
 
 #: True while no test in the suite carries a marker. These checks are a tracked
@@ -108,6 +122,7 @@ PENDING = pytest.mark.xfail(
 # -- configuration -----------------------------------------------------------
 
 
+@pytest.mark.unit
 def test_pythonpath_and_testpaths_are_what_the_imports_assume():
     options = _config()["tool"]["pytest"]["ini_options"]
     assert options["pythonpath"] == ["."], (
@@ -118,6 +133,7 @@ def test_pythonpath_and_testpaths_are_what_the_imports_assume():
     assert "--strict-markers" in options["addopts"]
 
 
+@pytest.mark.unit
 def test_every_declared_marker_is_registered():
     """Guards against a marker used in a test but missing from the config."""
 
@@ -125,6 +141,8 @@ def test_every_declared_marker_is_registered():
     assert declared == {"unit", "integration", "contract", "fixture", "slow"}
 
 
+@pytest.mark.integration
+@pytest.mark.slow
 @PENDING
 @pytest.mark.parametrize("marker", sorted({"unit", "integration", "contract", "fixture", "slow"}))
 def test_marker_is_applied_to_at_least_one_test(marker):
@@ -138,6 +156,8 @@ def test_marker_is_applied_to_at_least_one_test(marker):
     assert _select_count(marker) > 0
 
 
+@pytest.mark.integration
+@pytest.mark.slow
 @PENDING
 @pytest.mark.parametrize("marker", sorted(set(_marker_names_documented_in_readme()) or {"unit"}))
 def test_readme_documented_marker_selection_runs_something(marker):
@@ -147,3 +167,41 @@ def test_readme_documented_marker_selection_runs_something(marker):
         f"README documents `pytest -m {marker}` but that expression collects "
         "zero tests."
     )
+
+# -- the taxonomy, once applied ---------------------------------------------
+#
+# `unit` and `integration` partition the suite: every test is exactly one. A new
+# test without either marker would silently drop out of both `-m unit` and
+# `-m integration`, which is the same "runs nothing" failure this file guards.
+# The rule (README section 15): a test is `integration` when it goes through a
+# database, the FastAPI application, a child process, or the CLI's evaluate
+# path; everything else is `unit`.
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_every_test_is_exactly_one_of_unit_or_integration():
+    neither = _selected_ids("not unit and not integration")
+    both = _selected_ids("unit and integration")
+    assert not neither, f"tests with neither `unit` nor `integration`: {neither[:20]}"
+    assert not both, f"tests marked both `unit` and `integration`: {both[:20]}"
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_database_backed_tests_are_integration():
+    """Every test parametrized over a database backend crosses the database boundary."""
+
+    unit = _selected_ids("unit")
+    database_cases = [node for node in unit if node.endswith(("[sqlite]", "[postgresql]")) or "[sqlite-" in node
+                      or "[postgresql-" in node]
+    assert not database_cases, f"database-backed tests marked unit: {database_cases[:20]}"
+    integration = _selected_ids("integration")
+    assert any(n.endswith("[postgresql]") for n in integration), "the PostgreSQL cases are collected as integration"
+
+
+@pytest.mark.unit
+def test_marker_descriptions_state_the_rule():
+    raw = dict(line.split(":", 1) for line in _config()["tool"]["pytest"]["ini_options"]["markers"])
+    assert "database" in raw["integration"] and "child process" in raw["integration"]
+    assert "no database" in raw["unit"]

@@ -38,6 +38,9 @@ from explainability.recommendation import (  # noqa: E402
     context_alternatives,
 )
 
+#: Test categories (README section 15): see `pytest -m <marker>`.
+pytestmark = [pytest.mark.unit]
+
 MODEL = ContextModel()
 DEV = MODEL.build(environment="development", exposure="internal", change_status="existing")
 PROD = MODEL.build(environment="production", exposure="internet-facing", change_status="new")

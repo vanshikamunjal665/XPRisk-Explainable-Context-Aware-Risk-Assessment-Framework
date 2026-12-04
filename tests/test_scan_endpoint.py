@@ -92,6 +92,8 @@ def _post(client: TestClient, **overrides) -> dict:
 # -- the write path ----------------------------------------------------------
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_assessment_is_persisted(storage, client):
     """The regression this whole feature exists for."""
 
@@ -119,6 +121,8 @@ def test_assessment_is_persisted(storage, client):
     assert sum(f.contribution for f in factors) == pytest.approx(body["total_raw"])
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_risk_factors_store_raw_risk_not_share(storage, client):
     """The stored contribution must be reconstructible.
 
@@ -137,13 +141,24 @@ def test_risk_factors_store_raw_risk_not_share(storage, client):
     assert max(f.contribution for f in factors) > 1.0
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_a_clean_scan_still_records_a_deployment(storage, client):
-    """Zero findings is a result, not a no-op."""
+    """Zero findings is a result, not a no-op.
 
-    body = _post(client, gitleaks=False, fixtures={})
+    "Clean" means a scanner ran and reported nothing (``NO_FINDINGS``). This test
+    used to post a request that selected no scanner at all and expect SAFE; that
+    was the fail-open behaviour removed in Sprint 1 (A1). Selecting nothing is
+    covered by ``test_selecting_no_scanner_is_never_safe`` in
+    ``tests/test_scanner_coverage.py``.
+    """
 
+    body = _post(client, fixtures={"gitleaks": "fixtures/gitleaks/secrets_clean.json"})
+
+    assert body["statuses"] == {"gitleaks": "NO_FINDINGS"}
     assert body["finding_count"] == 0
     assert body["risk_score"] == 0.0
+    assert body["coverage"]["level"] == "FULL"
     assert body["decision"] == "SAFE"
 
     deployments = storage.list_deployments()
@@ -155,6 +170,8 @@ def test_a_clean_scan_still_records_a_deployment(storage, client):
 # -- failing soft ------------------------------------------------------------
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_an_uninstalled_scanner_is_reported_not_raised(client):
     """Trivy is not installed in CI. The scan must still succeed."""
 
@@ -166,6 +183,7 @@ def test_an_uninstalled_scanner_is_reported_not_raised(client):
     assert body["errors"], "the failing tool must be described, not just counted"
 
 
+@pytest.mark.integration
 def test_an_internal_bug_becomes_a_sanitised_500(client, storage):
     """A fault in our own code must not leak a traceback to the caller.
 
@@ -201,6 +219,8 @@ def test_an_internal_bug_becomes_a_sanitised_500(client, storage):
     assert storage.list_deployments() == []
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_statuses_cover_every_selected_scanner(client):
     body = _post(client, trivy=True, checkov=True, checkov_path="infrastructure/scenarios/insecure",
                  fixtures={"gitleaks": GITLEAKS_FIXTURE, "checkov": CHECKOV_FIXTURE})
@@ -212,6 +232,7 @@ def test_statuses_cover_every_selected_scanner(client):
 # -- request validation ------------------------------------------------------
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(
     "context",
     [
@@ -231,6 +252,7 @@ def test_an_invalid_context_is_rejected_with_422(client, context):
     assert response.status_code == 422
 
 
+@pytest.mark.integration
 def test_an_omitted_context_falls_back_to_the_documented_default(client):
     """Absent is not the same as invalid: defaults must be accepted.
 
@@ -249,6 +271,7 @@ def test_an_omitted_context_falls_back_to_the_documented_default(client):
     }
 
 
+@pytest.mark.integration
 def test_an_unknown_field_is_rejected(client):
     """`extra="forbid"` stops a typo becoming a silently ignored flag."""
 
@@ -256,6 +279,7 @@ def test_an_unknown_field_is_rejected(client):
     assert response.status_code == 422
 
 
+@pytest.mark.integration
 def test_a_fixture_for_an_unselected_scanner_is_rejected(client):
     """The important one: fixtures must not be smuggled into a real scan."""
 
@@ -270,6 +294,7 @@ def test_a_fixture_for_an_unselected_scanner_is_rejected(client):
     assert "not selected" in response.text
 
 
+@pytest.mark.integration
 def test_scanners_default_to_off(client):
     """A bare request must not start executing four tools."""
 
@@ -281,6 +306,8 @@ def test_scanners_default_to_off(client):
 # -- context is applied ------------------------------------------------------
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_context_changes_the_persisted_row(client):
     """Same findings, different context, different stored result."""
 
@@ -297,33 +324,37 @@ def test_context_changes_the_persisted_row(client):
     assert rows["development"].internet_exposed is False
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_the_api_matches_the_dashboard_for_the_same_findings(client):
     """One source of truth for scoring.
 
-    The dashboard computes in memory and the API persists. If the two ever
-    disagreed, the number on screen would depend on which view was open, which
-    is the kind of inconsistency an examiner notices immediately.
+    Before Sprint 5 the dashboard computed in memory and the API persisted, so
+    this test guarded against the two disagreeing. The dashboard now submits
+    through ``POST /risk/evaluate``; what it displays for a preset must equal
+    what ``POST /scan`` produces for the same recorded findings.
     """
 
-    from dashboard.service import FIXTURE_PRESETS, DashboardData
+    from dashboard.api_client import XPRiskClient
+    from dashboard.service import FIXTURE_PRESETS, build_preset_request
 
     body = _post(client)
     preset = [k for k in FIXTURE_PRESETS if k.startswith("Secrets")][0]
-    bundle = DashboardData().run_assessment(
-        DashboardData().load_fixture_findings(preset),
-        environment="production",
-        exposure="internet-facing",
-        change_status="new",
-    )
+    shown = XPRiskClient("http://testserver", http=client).evaluate(build_preset_request(
+        preset, environment="production", exposure="internet-facing", change_status="new",
+    ))
 
-    assert body["risk_score"] == pytest.approx(bundle.risk_score)
-    assert body["decision"] == bundle.decision
-    assert body["base_score"] == pytest.approx(bundle.base_score)
+    assert body["risk_score"] == pytest.approx(shown["risk_score"]) == pytest.approx(51.36)
+    assert body["decision"] == shown["decision"]
+    assert body["base_score"] == pytest.approx(shown["base_score"])
+    assert body["explanation"] == shown["explanation"]
 
 
 # -- the service, without HTTP -----------------------------------------------
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_service_returns_a_full_outcome(service):
     outcome = service.assess(
         ScanRequest(
@@ -343,15 +374,24 @@ def test_service_returns_a_full_outcome(service):
     assert outcome.recommendation.action
 
 
+@pytest.mark.integration
 def test_scan_request_defaults_to_scanning_nothing(storage):
-    """Defaults are safe: nothing runs unless asked."""
+    """Defaults run nothing unless asked, and nothing examined is never SAFE.
+
+    Before Sprint 1 (A1) this asserted ``decision == "SAFE"``, which is exactly
+    the fail-open behaviour that was removed: the score is 0 because no scanner
+    looked, not because nothing is wrong.
+    """
 
     outcome = ScanService(storage=storage).assess(ScanRequest())
     assert outcome.statuses == {}
     assert outcome.finding_count == 0
-    assert outcome.decision == "SAFE"
+    assert outcome.score_decision == "SAFE"
+    assert outcome.decision != "SAFE"
+    assert outcome.coverage["level"] == "NONE"
 
 
+@pytest.mark.integration
 def test_the_service_does_not_import_http(storage):
     """A service must stay usable from a script.
 
@@ -372,6 +412,7 @@ def test_the_service_does_not_import_http(storage):
 # -- documentation guards ----------------------------------------------------
 
 
+@pytest.mark.integration
 def test_openapi_documents_the_endpoint(client):
     paths = client.get("/openapi.json").json()["paths"]
     assert "/scan" in paths
@@ -379,10 +420,12 @@ def test_openapi_documents_the_endpoint(client):
     assert paths["/scan"]["post"]["responses"]["201"]
 
 
+@pytest.mark.integration
 def test_health_still_answers_alongside_the_router(client):
     assert client.get("/health").status_code == 200
 
 
+@pytest.mark.unit
 def test_the_development_database_is_no_longer_expected_to_be_empty():
     """The gap is closed, so the old assertion must not linger.
 
@@ -398,12 +441,14 @@ def test_the_development_database_is_no_longer_expected_to_be_empty():
     )
 
 
+@pytest.mark.unit
 def test_scan_service_is_exported():
     from backend.app.services import ScanService as Exported
 
     assert Exported is ScanService
 
 
+@pytest.mark.unit
 def test_the_service_module_is_not_empty_on_disk():
     """Guards the docstring claims against an accidental truncation."""
 
@@ -414,19 +459,45 @@ def test_the_service_module_is_not_empty_on_disk():
     assert "def assess" in source
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_temporary_database_is_not_the_development_database(storage, client):
-    """A test must never write to ``xprisk_dev.db``."""
+    """A test must never write to ``xprisk_dev.db``.
 
-    _post(client)
+    The development database may be absent (fresh CI checkout), present but
+    unmigrated (an empty file some other process created), or a real migrated
+    database (a developer machine). The check compares its state before and
+    after the request, so it is meaningful in all three cases instead of
+    skipping or crashing on a missing table.
+    """
+
     db = REPO_ROOT / "xprisk_dev.db"
-    if not db.exists():
-        pytest.skip("development database not present on this machine")
 
-    connection = sqlite3.connect(db)
-    try:
-        row = connection.execute(
-            "SELECT COUNT(*) FROM deployments WHERE commit_id = ?", ("deadbeef",)
-        ).fetchone()
-    finally:
-        connection.close()
-    assert row[0] == 0, "a test wrote to the shared development database"
+    def snapshot() -> int | None:
+        """``None`` if the file is absent, else rows written by ``_post``."""
+        if not db.exists():
+            return None
+        # Read-only URI: the check itself must not create or modify the file.
+        connection = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)
+        try:
+            has_table = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'deployments'"
+            ).fetchone()
+            if not has_table:
+                return 0
+            return connection.execute(
+                "SELECT COUNT(*) FROM deployments WHERE commit_id = ?", ("deadbeef",)
+            ).fetchone()[0]
+        finally:
+            connection.close()
+
+    before = snapshot()
+    body = _post(client)
+    after = snapshot()
+
+    # The request really was persisted, just not here.
+    assert storage.get_deployment(body["deployment_id"]) is not None
+    if before is None:
+        assert after is None, "a test created the shared development database"
+    else:
+        assert after == before, "a test wrote to the shared development database"

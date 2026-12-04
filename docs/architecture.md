@@ -1,6 +1,6 @@
 # XPRisk architecture
 
-Phases 1-14. This document records the layering, the dependency rules that
+Phases 1-16. This document records the layering, the dependency rules that
 enforce it, and — more usefully in a review — *why* each boundary exists. A
 layer diagram on its own is decoration; a boundary nobody can state a reason for
 is one that will be crossed by accident.
@@ -9,11 +9,11 @@ is one that will be crossed by accident.
 
 ```
                         ┌───────────────────────────────┐
-                        │        dashboard/             │  Streamlit, engine-bound
-                        │        (phase 14)            │
+                        │        dashboard/             │  Streamlit, API client
+                        │        (phase 14)             │
                         └───────────────┬───────────────┘
-                                        │ direct calls
-                                        │ (no HTTP)
+                                        │ HTTP (dashboard/api_client.py)
+                                        ▼
 ┌───────────────────────────────────────┼─────────────────────���─────────────┐
 │                          backend/app/                          │  12-13
 │   ┌───────────┐   ┌────────────┐   ┌──────────────────────┐             │
@@ -100,8 +100,8 @@ could break a client without any code change on the client side.
 and performs no risk arithmetic.
 
 **Why.** `ScanService.assess` is the whole pipeline as one plain method on a
-plain dataclass. It can therefore be called from a script, from a test, or from
-the dashboard, with no server running. That is not theoretical convenience —
+plain dataclass. It can therefore be called from a script or a test with no
+server running. That is not theoretical convenience —
 `run_integration_scenarios.py` and `xprisk_comparative.py` both depend on it, and
 so does `tests/test_scan_endpoint.py`, which drives the service directly for most
 of its assertions.
@@ -125,33 +125,62 @@ is not "missing logic":
 | `explanation_service` | **absent** | Explainability is a package; no wrapper |
 | `scan_service` | exists | Built in Phase 12 |
 
+Two further services were added in Phase 17 outside that design table:
+`history_service` (compatibility rules and the finding-lifecycle writes) and
+`analytics_service` (aggregate reads for `/analytics`). The lifecycle tables are
+**derived** from the immutable assessment rows and written in their own
+transaction after an assessment is saved, so a lifecycle failure can never lose
+or fail an assessment; analytics reads catch up on anything unprocessed. Rules
+and storage: [`historical-analytics.md`](historical-analytics.md).
+
 So the gap is a **naming and indirection** gap, not missing logic. Three of the
 four "planned" services already do their jobs as packages, and `scan_service`
 calls them directly. What is missing is a thin wrapper per concern so that a
 router depends on one name rather than reaching into three packages. That is
 worth ~40 lines and is the honest next slice — but it is not functionality.
 
-## Two deviations from the layering, both deliberate
+## Deliberate deviations from the layering
 
-### The dashboard is engine-bound, not API-bound
+### The dashboard is an API client (Sprint 5)
 
-`dashboard/service.py` imports `StorageService` and `risk_engine` directly. It
-never makes an HTTP call, and `POST /scan` exists but the dashboard does not use
-it.
+`dashboard/` imports nothing from `risk_engine/`, `scanners/`, `normalizer/`,
+`explainability/` or `backend/`. Every value it shows comes from an HTTP call
+made by `dashboard/api_client.py` (`XPRISK_API_URL`, default
+`http://127.0.0.1:8000`); new assessments go through `POST /risk/evaluate`.
+`tests/test_dashboard.py::test_the_dashboard_imports_no_engine_scanner_or_storage_code`
+and `tests/test_docs_claims.py::test_the_dashboard_reads_only_through_the_api`
+enforce it.
 
-**Why.** The demonstration must run with no server, no PostgreSQL and no Docker.
-`demo.cmd` starts the dashboard as the last step and nothing else is running. If
-the dashboard needed the API, the demo would need two processes and a health
-check, and the failure mode would be a blank page rather than a clear error.
+**Why the change.** Until Sprint 4 the dashboard built its own engine and read
+the database, so the demo needed no server; the cost was two callers of one
+scoring function and a dashboard that could not show anything the API stored
+under different settings. With the read API in place, the dashboard can show
+exactly what was stored, including explanations reconstructed without rescoring,
+and cannot disagree with the API by construction.
 
-**What it costs.** Two callers of one scoring function. If they ever disagreed,
-the number on screen would depend on which view was open. That is guarded:
-`test_the_api_matches_the_dashboard_for_the_same_findings` asserts both produce
-`51.36` / `WARNING` for the same findings.
+**What it costs.** The demo needs two processes. `demo.cmd` migrates the
+database, starts the API, waits for `/health`, then starts Streamlit. When the
+API is down, every view says so and shows the command that starts it, rather
+than rendering a blank page.
 
-`dashboard/api_client.py`, `components/` and `pages/` are placeholders. The
-five-view plan (overview, findings, risk analysis, explanations, trends) is
-Phase 14 and is not built; two views exist.
+**Layout.** `app.py` (navigation), `views/` (one module per view),
+`components/` (theme, badges, charts), `state.py` (shared selection, mirrored in
+the URL), `service.py` (request bodies and REAL/FIXTURE labelling) and
+`transforms.py` (pure formatting of API responses). `pages/` is deliberately
+empty: Streamlit would turn any module there into an extra page.
+
+### The CLI is a client of the endpoint, not a second pipeline (Sprint 6)
+
+`backend/app/cli.py` builds the `POST /risk/evaluate` body from scanner reports,
+then calls the endpoint: in-process by default (the FastAPI app is built in the
+CLI's own process, no port is opened), or over HTTP with `--api-url`. It
+computes no score and no decision. It adds checks that belong to a pipeline,
+not to the API: every expected scanner left a result, artifacts match their
+recorded digest and commit, REAL is not claimed for a repository fixture, and
+FIXTURE never reaches a production gate. The `gate` and `verdict` commands
+import only the standard library, so those CI jobs install nothing.
+`tests/test_cli.py` and `tests/test_ci_workflow.py` hold this; see
+[`ci-cd.md`](ci-cd.md).
 
 ### The scanner service does not normalize
 
@@ -172,17 +201,17 @@ fan-out and per-tool status, not translation.
   maximum. Parallelising it is straightforward and was not done; it was
   unnecessary while the only caller replayed fixtures. It becomes a real cost
   once Trivy is scanning a large image.
-- **No transactional boundary.** `ScanService.assess` performs three writes
-  (`create_deployment`, `save_findings`, `save_risk_factors`) with no surrounding
-  transaction. A failure on the third leaves a deployment row with findings but
-  no contributions. Wrapping them is straightforward and is not done; the tests
-  that exercise this path always succeed, so the gap is untested rather than
-  known-broken.
 - **No concurrency control.** Two scans of the same commit write two deployment
   rows. Nothing deduplicates, and nothing should — each is a real event.
-- **No read API.** The write side is complete and tested; the read side is
-  `list_deployments`, `get_deployment`, `get_findings_for_deployment` and
-  `get_risk_factors` inside `StorageService`, with no router over them.
+- **No authentication.** Every router is open; see `api.md`, *Security*. The
+  read side (`DeploymentService`, Sprint 4) and the write side share one
+  `StorageService` per application, and each storage call opens and closes its
+  own session, so no request holds a database session.
+
+The writes for one assessment are atomic (Sprint 3):
+`StorageService.save_assessment` inserts the deployment, its findings and its
+contributions in one transaction, and `tests/test_assessment_persistence.py`
+injects failures at each insert to prove nothing partial is kept.
 
 ## Dependency rules, and how they are held
 
@@ -194,6 +223,8 @@ fan-out and per-tool status, not translation.
 | `normalizer/` runs no subprocess | structural; it receives data, it does not fetch it |
 | Documented routers are mounted | `test_only_implemented_routes_are_registered` |
 | Planned routers 404 | `test_planned_but_unbuilt_routes_return_404` |
+| Stored explanations are rebuilt, never recomputed | `test_nothing_is_rerun_or_rescored` |
+| Fixture paths stay inside `fixtures/` | `test_paths_outside_the_fixture_directory_are_refused` |
 | Persistence is reachable | `test_the_write_path_is_now_reachable` |
 | The dev database is not used by tests | `test_temporary_database_is_not_the_development_database` |
 
@@ -207,5 +238,7 @@ asserted in the direction that fails if it regresses.
 
 - [`risk-model.md`](risk-model.md) — the research core this architecture carries
 - [`api.md`](api.md) — the HTTP surface
+- [`historical-analytics.md`](historical-analytics.md) — the finding lifecycle (Phase 17)
+- [`ci-cd.md`](ci-cd.md) — the CLI, the GitHub Actions pipeline and the deployment gate
 - README §4 — the same architecture, abbreviated
 - README §18 — what is built, what is planned, and what was never verified

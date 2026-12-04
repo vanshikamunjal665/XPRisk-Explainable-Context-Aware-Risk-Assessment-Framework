@@ -35,11 +35,14 @@ to vary configuration should construct their own
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from backend.app.database.database import DEFAULT_SQLITE_URL
 from normalizer.models import Severity
+from risk_engine.coverage import CoveragePolicy
 from risk_engine.settings import RiskSettings
 from risk_engine.severity import SeverityWeights
 
@@ -49,6 +52,7 @@ __all__ = [
     "get_settings",
     "get_app_settings",
     "get_risk_settings",
+    "get_coverage_policy",
     "reset_settings_cache",
 ]
 
@@ -87,13 +91,40 @@ class AppSettings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
+        populate_by_name=True,
     )
 
     app_name: str = Field(default="XPRisk", alias="APP_NAME")
     app_env: str = Field(default="development", alias="APP_ENV")
-    database_url: str = Field(default="sqlite:///./xprisk_dev.db", alias="DATABASE_URL")
+    database_url: str = Field(default=DEFAULT_SQLITE_URL, alias="DATABASE_URL")
     api_prefix: str = Field(default="/api", alias="API_PREFIX")
     cors_origins: str = Field(default="http://localhost:8501", alias="CORS_ORIGINS")
+    #: API credentials (backend/app/security.py; docs/api.md, "Security"). No
+    #: defaults: with neither set, only APP_ENV development/test may start, and
+    #: they run unauthenticated with a warning. Blank counts as unset.
+    #: XPRISK_API_TOKEN: one token with every scope.
+    xprisk_api_token: SecretStr | None = None
+    #: XPRISK_API_TOKENS_FILE: JSON file of named, scoped, expiring token digests.
+    xprisk_api_tokens_file: Path | None = None
+    #: Failed authentications per client allowed within the window before 429.
+    xprisk_auth_max_failures: int = Field(default=10, ge=1, le=100_000)
+    xprisk_auth_failure_window_seconds: int = Field(default=60, ge=1, le=86_400)
+
+    @field_validator("xprisk_api_tokens_file", mode="before")
+    @classmethod
+    def _blank_path_is_unset(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("xprisk_api_token", mode="before")
+    @classmethod
+    def _blank_token_is_unset(cls, value: object) -> object:
+        if isinstance(value, SecretStr):
+            value = value.get_secret_value()
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return value.strip() if isinstance(value, str) else value
 
     @property
     def cors_origin_list(self) -> list[str]:
@@ -143,6 +174,24 @@ class RiskModelSettings(BaseSettings):
     context_uplift_cap: float = 1.6
     threshold_safe: float = 30.0
     threshold_warning: float = 70.0
+
+    # Scanner coverage policy (Sprint 1, A1): the minimum decision when no
+    # selected scanner completed, and when only some did. NONE may not be SAFE.
+    coverage_none_decision: str = "BLOCK"
+    coverage_partial_decision: str = "WARNING"
+
+    @field_validator("coverage_none_decision", "coverage_partial_decision")
+    @classmethod
+    def _validate_coverage_decision(cls, value: str, info) -> str:
+        decision = str(value).strip().upper()
+        allowed = {"SAFE", "WARNING", "BLOCK"}
+        if info.field_name == "coverage_none_decision":
+            allowed = {"WARNING", "BLOCK"}
+        if decision not in allowed:
+            raise ValueError(
+                f"XPRISK_{info.field_name.upper()} must be one of {sorted(allowed)}, got {value!r}"
+            )
+        return decision
 
     @field_validator("score_anchors")
     @classmethod
@@ -219,6 +268,14 @@ class RiskModelSettings(BaseSettings):
             threshold_warning=self.threshold_warning,
         )
 
+    def to_coverage_policy(self) -> CoveragePolicy:
+        """Build the domain coverage policy this configuration describes."""
+
+        return CoveragePolicy(
+            none_decision=self.coverage_none_decision,
+            partial_decision=self.coverage_partial_decision,
+        )
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> RiskModelSettings:
@@ -229,17 +286,35 @@ def get_settings() -> RiskModelSettings:
 
 @lru_cache(maxsize=1)
 def get_app_settings() -> AppSettings:
+    """Read and validate the application configuration once.
+
+    This is the single source of ``DATABASE_URL``: both ``/health`` and
+    :func:`backend.app.database.database.get_database_url` (and therefore every
+    default ``StorageService``) resolve it from here.
+    """
+
     return AppSettings()
 
 
 def get_risk_settings() -> RiskSettings:
-    """The domain settings object for the current process configuration."""
+    """The domain settings object for the current process configuration.
+
+    This is what the application's :class:`~risk_engine.engine.RiskEngine`
+    instances are built from: ``ScanService`` and the dashboard both call it.
+    """
 
     return get_settings().to_risk_settings()
 
 
+def get_coverage_policy() -> CoveragePolicy:
+    """The scanner coverage policy for the current process configuration."""
+
+    return get_settings().to_coverage_policy()
+
+
 def reset_settings_cache() -> None:
-    """Clear cached settings. For tests that manipulate the environment."""
+    """Clear every cached settings object. For tests that manipulate the environment."""
 
     get_settings.cache_clear()
+    get_app_settings.cache_clear()
     get_app_settings.cache_clear()

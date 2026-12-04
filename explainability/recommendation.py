@@ -26,10 +26,11 @@ to pass a gate; the finding-based route is listed first for that reason.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Sequence
 
 from risk_engine.context import ChangeStatus, Environment, Exposure
+from risk_engine.coverage import CoverageAssessment
 from risk_engine.engine import RiskAssessment
 from risk_engine.scoring import interpolate_score
 from risk_engine.thresholds import Decision
@@ -96,6 +97,13 @@ class Recommendation:
     #: True when even fixing every contributing finding would not reach target.
     unreachable_by_fixing: bool
     context_note: str | None = None
+    #: The band the score alone maps to. Equals ``decision`` unless incomplete
+    #: scanner coverage raised the decision.
+    score_decision: Decision | None = None
+    #: One entry per selected scanner that did not complete. Restoring these is
+    #: required before the result can be relied on, and comes before any
+    #: finding-level remediation.
+    coverage_actions: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
         return {
@@ -110,6 +118,8 @@ class Recommendation:
             "projected_score": self.projected_score,
             "unreachable_by_fixing": self.unreachable_by_fixing,
             "context_note": self.context_note,
+            "score_decision": (self.score_decision or self.decision).value,
+            "coverage_actions": list(self.coverage_actions),
         }
 
 
@@ -153,8 +163,61 @@ def build_recommendation(
     assessment: RiskAssessment,
     *,
     max_steps: int = 10,
+    coverage: CoverageAssessment | None = None,
 ) -> Recommendation:
-    """Compute the remediation path from ``assessment``.
+    """Compute the remediation path, including scanner coverage when supplied.
+
+    Without ``coverage`` this is exactly the score-based recommendation. With
+    incomplete coverage, the recommendation's ``decision`` is the final decision,
+    restoring the missing scanners becomes the first required action, and the
+    score-based remediation (``findings_to_fix``, ``target_decision``) is kept
+    unchanged as the second part, because it is still a true statement about the
+    findings that *were* reported.
+    """
+
+    recommendation = _score_recommendation(assessment, max_steps=max_steps)
+    if coverage is None:
+        return recommendation
+
+    final = coverage.apply(assessment.decision)
+    if coverage.is_complete:
+        return replace(recommendation, decision=final, score_decision=assessment.decision)
+
+    coverage_actions = tuple(
+        f"Restore {s.scanner}: it reported {s.status}"
+        + (f" ({s.error})" if s.error else "")
+        + ", so its findings are unknown."
+        for s in coverage.incomplete
+    )
+    if not coverage.scanners:
+        coverage_actions = ("Select at least one scanner: nothing was examined.",)
+
+    action = (
+        "Restore scanner coverage and re-run the assessment before relying on it."
+        f" Then: {recommendation.action}"
+    )
+    rationale = (
+        f"Scanner coverage is {coverage.level.value}: {coverage.reason()}. "
+        f"The score of {assessment.risk_score:.1f} maps to {assessment.decision.value}, "
+        f"but it only reflects scanners that completed, so the decision is held at "
+        f"{final.value}. {recommendation.rationale}"
+    )
+    return replace(
+        recommendation,
+        decision=final,
+        action=action,
+        rationale=rationale,
+        score_decision=assessment.decision,
+        coverage_actions=coverage_actions,
+    )
+
+
+def _score_recommendation(
+    assessment: RiskAssessment,
+    *,
+    max_steps: int = 10,
+) -> Recommendation:
+    """Compute the score-based remediation path from ``assessment``.
 
     Findings are resolved greedily in order of raw risk, because that is the
     order in which each one removes the most accumulated risk. After each

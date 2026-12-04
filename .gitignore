@@ -162,3 +162,8 @@ tfplan
 
 # Local variable files may hold real values. Only *.tfvars.example is tracked.
 !*.tfvars.example
+# CI outputs of the XPRisk pipeline (docs/ci-cd.md), if run locally
+scan-out/
+scans/
+assessment/
+xprisk-assessment.json

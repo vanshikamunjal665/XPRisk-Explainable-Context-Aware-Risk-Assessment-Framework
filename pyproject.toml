@@ -24,12 +24,14 @@ addopts = [
     "--tb=short",                # compact tracebacks
 ]
 
+# Every test is exactly one of `unit` or `integration`
+# (tests/test_pyproject_markers.py enforces it); the other three are added on top.
 markers = [
-    "unit: fast, isolated test of a single function or class",
-    "integration: exercises several components together (scanner -> risk -> API)",
-    "contract: validates a parser against a real scanner output schema",
-    "fixture: runs against labelled fixture data instead of a real scanner",
-    "slow: takes more than a couple of seconds (e.g. real scanner execution)",
+    "unit: in-process test with no database, no HTTP application and no child process; collaborators are stubbed",
+    "integration: goes through a database (SQLite file or PostgreSQL), the FastAPI application, a child process, or the CLI evaluate path",
+    "contract: validates a parser or normalizer against real recorded Trivy, Gitleaks or Checkov output",
+    "fixture: feeds data from fixtures/ into the code under test (directly, via a module constant, or through a fixture path the code reads) instead of running a scanner",
+    "slow: measured at two seconds or more",
 ]
 
 filterwarnings = [

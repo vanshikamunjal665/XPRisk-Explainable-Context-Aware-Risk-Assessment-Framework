@@ -3,9 +3,9 @@
 A service composes the domain packages and the database. It is the only layer
 allowed to know about more than one of them, and the layer routers call.
 
-**Two of the six exist.** ``scan_service`` and ``storage_service`` are
-implemented and tested. The other four are planned and absent; the table marks
-which is which.
+**Three exist**: ``scan_service``, ``storage_service`` and
+``deployment_service`` (Sprint 4, the read side of the API). The other four are
+planned and absent; the table marks which is which.
 
 ============================  =========  ==============================================
 Service                       Status     Responsibility
@@ -25,10 +25,12 @@ Service                       Status     Responsibility
                                         over findings plus context.
 ``explanation_service``       planned    Turn a stored or computed contribution breakdown
                                         into the explanation payload.
-``scan_service``              **done**   The end-to-end use case: run scanners,
-                                        normalize, persist the deployment and its
-                                        findings, score, persist the contributions,
-                                        then explain.
+``scan_service``              **done**   The end-to-end use case: run scanners (or
+                                        accept supplied reports), normalize, score,
+                                        explain, persist atomically.
+``deployment_service``        **done**   Read stored assessments for the API: lists,
+                                        details, findings, risk, explanations and
+                                        trends. Never rescans or rescores.
 ============================  =========  ==============================================
 
 Note the shape of that table. Three of the four "planned" services already exist
@@ -39,8 +41,7 @@ is a naming and indirection gap, not missing logic, and it is worth being precis
 about that in a review.
 
 ``scan_service`` being present means the persistence layer is now live:
-``create_deployment``, ``save_findings`` and ``save_risk_factors`` have production
-callers, ``xprisk_dev.db`` receives rows, and the dashboard's *Deployment history*
+``save_assessment`` has production callers, ``xprisk_dev.db`` receives rows, and the dashboard's *Deployment history*
 view has a producer. ``tests/test_service_layer.py`` asserts that, so the
 situation cannot silently regress to an empty history screen.
 

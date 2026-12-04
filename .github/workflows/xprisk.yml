@@ -1,175 +1,559 @@
 # ===========================================================================
-# XPRisk - CI/CD pipeline (NOT YET WIRED)
+# XPRisk - CI/CD pipeline and risk-based deployment gate (Sprint 6, Phases 15-16)
 #
-# Pipeline automation is Phase 15 of the project plan and is deliberately
-# OUT OF SCOPE for the current 40-50% delivery. This file is a documented
-# reference implementation only: every job below is commented out, so the
-# workflow is inert and cannot fail on push.
+#   tests ─────────────────────────────────────────────┐
+#   scan-gitleaks ─┐                                    │
+#   scan-trivy ────┼─> evaluate ─> gate ─┬─────────────>├─> verdict ─> deploy
+#   scan-checkov ──┤   (REAL only)       └─> warning-   │   (required   (placeholder,
+#   scan-sonarqube ┘                         approval ──┘    check)      main only)
 #
-# To activate Phase 15, uncomment the `jobs:` block and the header.
+#   SAFE     gate passes, no approval needed, verdict passes
+#   WARNING  gate passes, `warning-approval` waits for a required reviewer of
+#            the protected Environment `xprisk-warning-approval`; verdict
+#            passes only if that job succeeded
+#   BLOCK    gate fails (exit 20), verdict fails, the workflow fails
+#   error    any missing or malformed artifact, refused request or
+#            inconsistent report fails the evaluate or gate job (exit 3),
+#            and the verdict fails
 #
-# Credentials: the `secrets.SONAR_TOKEN` reference below is a GitHub Actions
-# repository secret. No token is ever written into this file.
+# The WARNING approval works ONLY after the repository owner has configured the
+# Environment with required reviewers (docs/ci-cd.md). Referencing an
+# environment does not create a protection rule. `warning-approval` checks the
+# rule through the GitHub API and fails if no reviewer is required.
+#
+# Security:
+#   * every third-party action is pinned to a full commit SHA (tag in comment)
+#   * scanner binaries are downloaded at pinned versions and checksum-verified
+#   * GITHUB_TOKEN is read-only (contents: read); checkouts do not persist it
+#   * untrusted values (branch names) reach scripts through env, never inlined
+#   * SonarQube credentials come from repository secrets and are never echoed
+#   * the XPRisk API is never started as a server: `evaluate` runs the
+#     endpoint in-process, so nothing listens on a port
+#   * runs on pull_request (never pull_request_target): fork PRs get no secrets
 # ===========================================================================
 
 name: xprisk
 
-# Fires on every push and pull request against main, plus manual dispatch.
-# on:
-#   push:
-#     branches: [main]
-#   pull_request:
-#     branches: [main]
-#   workflow_dispatch:
-#
-# # Fastest failure wins; the gate job must not run if quality fails.
-# concurrency:
-#   group: xprisk-${{ github.ref }}
-#   cancel-in-progress: true
-#
-# permissions:
-#   contents: read
-#
-# jobs:
-#
-#   # ---------------------------------------------------------------------
-#   # Stage 1 - quality gate
-#   # ---------------------------------------------------------------------
-#   quality:
-#     name: Test and lint
-#     runs-on: ubuntu-latest
-#     steps:
-#       - uses: actions/checkout@v4
-#       - uses: actions/setup-python@v5
-#         with:
-#           python-version: "3.12"
-#           cache: pip
-#       - run: pip install -r requirements-dev.txt
-#       - name: Unit and integration tests
-#         run: pytest tests -v --cov --cov-report=xml
-#
-#   # ---------------------------------------------------------------------
-#   # Stage 2 - secret scanning (Gitleaks)
-#   # ---------------------------------------------------------------------
-#   secrets:
-#     name: Gitleaks secret scan
-#     runs-on: ubuntu-latest
-#     steps:
-#       - uses: actions/checkout@v4
-#         with: { fetch-depth: 0 }   # full history is required by Gitleaks
-#       - uses: gitleaks/gitleaks-action@v2
-#         env:
-#           GITLEAKS_CONFIG: fixtures/gitleaks/gitleaks.toml
-#           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
-#
-#   # ---------------------------------------------------------------------
-#   # Stage 3 - static analysis (SonarQube)
-#   # ---------------------------------------------------------------------
-#   sonarqube:
-#     name: SonarQube analysis
-#     runs-on: ubuntu-latest
-#     needs: quality
-#     steps:
-#       - uses: actions/checkout@v4
-#         with: { fetch-depth: 0 }
-#       - uses: actions/setup-python@v5
-#         with: { python-version: "3.12" }
-#       - run: pip install -r requirements-dev.txt
-#       - name: SonarQube scan
-#         env:
-#           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-#           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
-#         run: |
-#           curl -fsSL https://raw.githubusercontent.com/SonarSource/sonar-scanner-cli/master/bin/sonar-scanner -o sonar-scanner
-#           chmod +x sonar-scanner
-#           ./sonar-scanner -Dsonar.projectKey=xprisk -Dsonar.host.url="$SONAR_HOST_URL" -Dsonar.token="$SONAR_TOKEN"
-#
-#   # ---------------------------------------------------------------------
-#   # Stage 4 - infrastructure-as-code scanning (Checkov)
-#   # ---------------------------------------------------------------------
-#   iac:
-#     name: Checkov IaC scan
-#     runs-on: ubuntu-latest
-#     needs: quality
-#     steps:
-#       - uses: actions/checkout@v4
-#       - uses: bridgecrewio/checkov-action@v12
-#         with:
-#           directory: infrastructure
-#           framework: terraform
-#       - name: Persist report
-#         uses: actions/upload-artifact@v4
-#         with:
-#           name: checkov-report
-#           path: reports/checkov-report.json
-#
-#   # ---------------------------------------------------------------------
-#   # Stage 5 - build and scan the demo image (Trivy)
-#   # ---------------------------------------------------------------------
-#   container:
-#     name: Build demo image and scan with Trivy
-#     runs-on: ubuntu-latest
-#     needs: quality
-#     steps:
-#       - uses: actions/checkout@v4
-#       - name: Build demo-app image
-#         run: docker build -t xprisk-demo-app:latest demo-app
-#       - name: Trivy image scan
-#         uses: aquasecurity/trivy-action@0.28.0
-#         with:
-#           image-ref: xprisk-demo-app:latest
-#           format: json
-#           output: reports/trivy-report.json
-#           severity: CRITICAL,HIGH,MEDIUM,LOW
-#           ignore-unfixed: false
-#       - name: Persist report
-#         uses: actions/upload-artifact@v4
-#         with:
-#           name: trivy-report
-#           path: reports/trivy-report.json
-#
-#   # ---------------------------------------------------------------------
-#   # Stage 6 - XPRisk assessment (the actual product)
-#   # ---------------------------------------------------------------------
-#   xprisk:
-#     name: XPRisk risk assessment
-#     runs-on: ubuntu-latest
-#     needs: [secrets, sonarqube, iac, container]
-#     steps:
-#       - uses: actions/checkout@v4
-#       - uses: actions/setup-python@v5
-#         with: { python-version: "3.12" }
-#       - run: pip install -r requirements-dev.txt
-#       - name: Collect, normalize, score and decide
-#         env:
-#           SONARQUBE_URL: ${{ secrets.SONAR_HOST_URL }}
-#           SONARQUBE_TOKEN: ${{ secrets.SONAR_TOKEN }}
-#           ALLOW_FIXTURE_FALLBACK: "false"
-#         run: |
-#           python -m backend.app.cli assess \
-#             --target-path . \
-#             --environment production \
-#             --internet-exposed true \
-#             --report reports/scan-${GITHUB_SHA}.json
-#       - name: Publish report
-#         uses: actions/upload-artifact@v4
-#         with:
-#           name: xprisk-report
-#           path: reports/
-#
-#   # ---------------------------------------------------------------------
-#   # Stage 7 - deployment gate: BLOCK stops the pipeline
-#   # ---------------------------------------------------------------------
-#   gate:
-#     name: XPRisk deployment gate
-#     runs-on: ubuntu-latest
-#     needs: xprisk
-#     steps:
-#       - uses: actions/checkout@v4
-#       - run: pip install -r requirements-dev.txt
-#       - name: Enforce decision
-#         run: |
-#           # SAFE     -> exit 0, deployment continues
-#           # WARNING  -> exit 0 only when an approver has approved
-#           # BLOCK    -> exit 1, deployment is stopped
-#           python -m backend.app.cli gate --report reports/scan-${GITHUB_SHA}.json
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: "Scan targets: clean / insecure demo scenarios, or app (the demo application itself)"
+        type: choice
+        options: [clean, insecure, app]
+        default: clean
+      environment:
+        description: "Deployment context the findings are scored against"
+        type: choice
+        options: [production, staging, development]
+        default: production
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xprisk-${{ github.event.pull_request.number || github.ref }}
+  # Never cancel a main-branch run that may be waiting for approval.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PYTHON_VERSION: "3.12"
+  # Scanner versions match the recorded runs in fixtures/ (README, section 19).
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+  TRIVY_VERSION: "0.75.0"
+  TRIVY_SHA256: "c6e65abddb348e25f10549df887045629cf28cc72453cd1c63acb717316b3f3f"
+  CHECKOV_VERSION: "3.3.22"
+  # Hard limit per scanner run, in seconds (tools/ci/scan.sh).
+  XPRISK_SCAN_TIMEOUT: "600"
+  XPRISK_SCENARIO: ${{ inputs.scenario || vars.XPRISK_SCENARIO || 'clean' }}
+  XPRISK_ENVIRONMENT: ${{ inputs.environment || (github.event_name == 'pull_request' && 'staging') || vars.XPRISK_ENVIRONMENT || 'production' }}
+  XPRISK_EXPOSURE: ${{ vars.XPRISK_EXPOSURE || 'internet-facing' }}
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  # -------------------------------------------------------------------------
+  # Job A - tests and comparative-study reproducibility
+  # -------------------------------------------------------------------------
+  tests:
+    name: Tests and comparative-study check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # PostgreSQL 16 for the database-backed cases (tests/conftest.py). Each test
+    # creates and drops its own `xprisk_test_<random>` database, so cases never
+    # share state; the SQLite cases run alongside, unchanged. The container is
+    # throwaway, reachable only from this runner (bound to 127.0.0.1), and uses
+    # trust authentication, so no credential is stored in the workflow.
+    services:
+      postgres:
+        image: postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        # Steps start only after the container reports healthy.
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      XPRISK_TEST_POSTGRES_URL: postgresql://postgres@127.0.0.1:5432/postgres
+      # A missing URL fails the PostgreSQL cases instead of skipping them.
+      XPRISK_REQUIRE_POSTGRES_TESTS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements-dev.txt
+            backend/requirements.txt
+            dashboard/requirements.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Confirm PostgreSQL accepts connections
+        timeout-minutes: 2
+        run: |
+          python - <<'EOF'
+          import os, time
+          import psycopg2
+          for attempt in range(30):
+              try:
+                  with psycopg2.connect(os.environ["XPRISK_TEST_POSTGRES_URL"], connect_timeout=3) as conn:
+                      print("PostgreSQL ready:", conn.server_version)
+                      break
+              except psycopg2.OperationalError:
+                  time.sleep(2)
+          else:
+              raise SystemExit("PostgreSQL did not accept connections; the database tests cannot run")
+          EOF
+      - name: Run the test suite (SQLite and PostgreSQL)
+        run: python -m pytest -q -p no:cacheprovider
+      - name: Verify the comparative study reproduces
+        run: python xprisk_comparative.py --check
+
+  # -------------------------------------------------------------------------
+  # Job B - security scans. Each job always uploads a status.json, also when
+  # its scanner failed, so a failure counts against coverage instead of
+  # disappearing. Only a job that cannot record anything leaves no artifact,
+  # and the evaluation treats a missing artifact as an operational error.
+  # -------------------------------------------------------------------------
+  scan-gitleaks:
+    name: "Scan: Gitleaks (secrets)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install XPRisk
+        run: python -m pip install -r backend/requirements.txt
+      - name: Install Gitleaks (pinned, checksum-verified)
+        id: install
+        continue-on-error: true
+        run: |
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Run Gitleaks
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          XPRISK_PRESCAN_ERROR: ${{ steps.install.outcome != 'success' && 'Gitleaks could not be installed (download or checksum verification failed)' || '' }}
+        run: |
+          case "$XPRISK_SCENARIO" in
+            clean|insecure) target="demo-app/scenarios/${XPRISK_SCENARIO}" ;;
+            app)            target=demo-app/app ;;
+            *) echo "::error::unknown scenario"; exit 1 ;;
+          esac
+          bash tools/ci/scan.sh gitleaks "$target" scan-out/gitleaks
+      - name: Upload scan result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xprisk-scan-gitleaks
+          path: scan-out/gitleaks/
+          if-no-files-found: error
+          retention-days: 30
+
+  scan-trivy:
+    name: "Scan: Trivy (vulnerabilities)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install XPRisk
+        run: python -m pip install -r backend/requirements.txt
+      - name: Install Trivy (pinned, checksum-verified)
+        id: install
+        continue-on-error: true
+        run: |
+          archive="$RUNNER_TEMP/trivy.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  ${archive}" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/bin" trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Build the scan target image
+        id: build
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          case "$XPRISK_SCENARIO" in
+            clean)    dockerfile=demo-app/scenarios/clean/Dockerfile.clean ;;
+            insecure) dockerfile=demo-app/scenarios/insecure/Dockerfile.vulnerable ;;
+            app)      echo "app scenario: Trivy scans the application's files, no image is built"; exit 0 ;;
+            *) echo "::error::unknown scenario"; exit 1 ;;
+          esac
+          docker build --pull -f "$dockerfile" -t "xprisk-scan-target:${GITHUB_SHA}" "$(dirname "$dockerfile")"
+      - name: Run Trivy
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          TRIVY_NO_PROGRESS: "true"
+          XPRISK_PRESCAN_ERROR: ${{ (steps.install.outcome != 'success' && 'Trivy could not be installed (download or checksum verification failed)') || (steps.build.outcome != 'success' && 'the scan target image could not be built') || '' }}
+        run: |
+          if [ "$XPRISK_SCENARIO" = app ]; then
+            export TRIVY_KIND=fs
+            target=demo-app/app
+          else
+            target="xprisk-scan-target:${GITHUB_SHA}"
+          fi
+          bash tools/ci/scan.sh trivy "$target" scan-out/trivy
+      - name: Upload scan result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xprisk-scan-trivy
+          path: scan-out/trivy/
+          if-no-files-found: error
+          retention-days: 30
+
+  scan-checkov:
+    name: "Scan: Checkov (IaC)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install XPRisk
+        run: python -m pip install -r backend/requirements.txt
+      - name: Install Checkov (pinned, isolated virtualenv)
+        id: install
+        continue-on-error: true
+        run: |
+          python -m venv "$RUNNER_TEMP/checkov"
+          "$RUNNER_TEMP/checkov/bin/python" -m pip install --quiet "checkov==${CHECKOV_VERSION}"
+      - name: Run Checkov
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          CHECKOV: ${{ runner.temp }}/checkov/bin/checkov
+          XPRISK_PRESCAN_ERROR: ${{ steps.install.outcome != 'success' && 'Checkov could not be installed' || '' }}
+        run: |
+          case "$XPRISK_SCENARIO" in
+            clean|insecure) target="infrastructure/scenarios/${XPRISK_SCENARIO}" ;;
+            app)            target=demo-app/Dockerfile; export CHECKOV_FRAMEWORK=dockerfile ;;
+            *) echo "::error::unknown scenario"; exit 1 ;;
+          esac
+          bash tools/ci/scan.sh checkov "$target" scan-out/checkov
+      - name: Upload scan result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xprisk-scan-checkov
+          path: scan-out/checkov/
+          if-no-files-found: error
+          retention-days: 30
+
+  scan-sonarqube:
+    name: "Scan: SonarQube (when configured)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install XPRisk
+        run: python -m pip install -r backend/requirements.txt
+      - name: Check SonarQube configuration
+        id: config
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+        run: |
+          if [ -n "$SONAR_TOKEN" ] && [ -n "$SONAR_HOST_URL" ] && [ -n "$SONAR_PROJECT_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=SonarQube not configured::Set the SONAR_TOKEN and SONAR_HOST_URL secrets and the SONAR_PROJECT_KEY variable to include SonarQube (docs/ci-cd.md)."
+          fi
+      - name: SonarQube analysis
+        id: analysis
+        if: ${{ steps.config.outputs.configured == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        with:
+          args: >
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+            -Dsonar.exclusions=fixtures/**,reports/**,tests/**
+      - name: Fetch SonarQube issues
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+          XPRISK_NOT_CONFIGURED: ${{ steps.config.outputs.configured != 'true' && '1' || '' }}
+          XPRISK_PRESCAN_ERROR: ${{ steps.config.outputs.configured == 'true' && steps.analysis.outcome != 'success' && 'the SonarQube analysis step failed' || '' }}
+        run: bash tools/ci/scan.sh sonarqube . scan-out/sonarqube
+      - name: Upload scan result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xprisk-scan-sonarqube
+          path: scan-out/sonarqube/
+          if-no-files-found: error
+          retention-days: 30
+
+  # -------------------------------------------------------------------------
+  # Job C - XPRisk evaluation of the REAL scanner reports
+  # -------------------------------------------------------------------------
+  evaluate:
+    name: XPRisk evaluation
+    needs: [scan-gitleaks, scan-trivy, scan-checkov, scan-sonarqube]
+    # Run even if a scan job failed: a missing artifact must surface as an
+    # operational error here, not as a skipped job.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      status: ${{ steps.evaluate.outputs.status }}
+      decision: ${{ steps.evaluate.outputs.decision }}
+      gate_decision: ${{ steps.evaluate.outputs.gate_decision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install XPRisk
+        run: python -m pip install -r backend/requirements.txt
+      - name: Download scan results
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: xprisk-scan-*
+          path: scans
+          merge-multiple: false
+      - name: Evaluate (REAL scanner output only)
+        id: evaluate
+        env:
+          XPRISK_BRANCH: ${{ github.head_ref || github.ref_name }}
+          XPRISK_MAY_SKIP: ${{ vars.XPRISK_REQUIRE_SONARQUBE == 'true' && '' || 'sonarqube' }}
+        run: |
+          set +e
+          python -m backend.app.cli evaluate \
+            --scan-dir scans \
+            --expect gitleaks,trivy,checkov,sonarqube \
+            --may-skip "$XPRISK_MAY_SKIP" \
+            --data-origin REAL \
+            --environment "$XPRISK_ENVIRONMENT" \
+            --exposure "$XPRISK_EXPOSURE" \
+            --change-status new \
+            --branch "$XPRISK_BRANCH" \
+            --commit "$GITHUB_SHA" \
+            --database-url "sqlite:///${RUNNER_TEMP}/xprisk-ci.db" \
+            --output assessment/xprisk-assessment.json \
+            --summary-markdown "$GITHUB_STEP_SUMMARY" \
+            --github-output "$GITHUB_OUTPUT"
+          code=$?
+          set -e
+          case "$code" in
+            0|10|20) echo "XPRisk decision recorded (exit $code); the gate job enforces it." ;;
+            *) echo "::error title=XPRisk evaluation failed::operational error (exit $code); the deployment gate fails closed"
+               exit "$code" ;;
+          esac
+      - name: Upload the assessment report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xprisk-assessment
+          path: assessment/xprisk-assessment.json
+          if-no-files-found: error
+          retention-days: 90
+
+  # -------------------------------------------------------------------------
+  # Job D - deployment gate
+  # -------------------------------------------------------------------------
+  gate:
+    name: XPRisk deployment gate
+    needs: [tests, evaluate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Outputs are written before the step exits, so they reach the verdict job
+    # even when a BLOCK (exit 20) fails this job.
+    outputs:
+      decision: ${{ steps.gate.outputs.decision }}
+      risk_score: ${{ steps.gate.outputs.risk_score }}
+      deployment_id: ${{ steps.gate.outputs.deployment_id }}
+      coverage: ${{ steps.gate.outputs.coverage }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Download the assessment report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: xprisk-assessment
+          path: assessment
+      # The gate re-validates the report on its own (standard library only, no
+      # dependencies installed): REAL data only, consistent decision, this commit.
+      # SAFE -> exit 0. WARNING -> exit 0 here, approval is the next job.
+      # BLOCK -> exit 20, which fails this job and the workflow.
+      # The log and the job Summary list the score derivation, scanner statuses,
+      # severity and category breakdown and the most influential findings.
+      - name: Enforce the XPRisk decision
+        id: gate
+        run: |
+          python -m backend.app.cli gate \
+            --report assessment/xprisk-assessment.json \
+            --expect-commit "$GITHUB_SHA" \
+            --warning-ok \
+            --github-output "$GITHUB_OUTPUT" \
+            --summary-markdown "$GITHUB_STEP_SUMMARY"
+
+  warning-approval:
+    name: XPRisk WARNING approval
+    needs: gate
+    if: ${{ needs.gate.outputs.decision == 'WARNING' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The run pauses here until a required reviewer approves, but only if the
+    # owner configured required reviewers on this environment (docs/ci-cd.md).
+    environment:
+      name: xprisk-warning-approval
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install XPRisk
+        run: python -m pip install -r backend/requirements.txt
+      # If the environment has no required reviewers this job started without
+      # anyone approving it, so it must fail rather than count as an approval.
+      - name: Confirm the environment requires a reviewer
+        env:
+          GITHUB_TOKEN: ${{ secrets.XPRISK_ENVIRONMENT_READ_TOKEN || github.token }}
+        run: python -m backend.app.cli verify-environment --environment xprisk-warning-approval
+
+  verdict:
+    name: XPRisk verdict
+    needs: [gate, warning-approval]
+    # Always runs, so a skipped or failed gate can never leave a passing check.
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Combine the gate and approval results
+        env:
+          GATE_RESULT: ${{ needs.gate.result }}
+          DECISION: ${{ needs.gate.outputs.decision }}
+          APPROVAL_RESULT: ${{ needs.warning-approval.result }}
+          # Reported only: the verdict is decided by the three values above.
+          RISK_SCORE: ${{ needs.gate.outputs.risk_score }}
+          ASSESSMENT_ID: ${{ needs.gate.outputs.deployment_id }}
+          COVERAGE: ${{ needs.gate.outputs.coverage }}
+        run: |
+          python -m backend.app.cli verdict \
+            --gate-result "$GATE_RESULT" \
+            --decision "$DECISION" \
+            --approval-result "$APPROVAL_RESULT" \
+            --risk-score "$RISK_SCORE" \
+            --assessment-id "$ASSESSMENT_ID" \
+            --coverage "$COVERAGE" \
+            --summary-markdown "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy (placeholder, no target yet)
+    needs: verdict
+    # Runs only when the verdict job itself succeeded, which it does only for
+    # SAFE, or WARNING approved by a required reviewer. Never on BLOCK or error.
+    #
+    # The condition names `needs.verdict.result` explicitly. Without a status
+    # function GitHub adds an implicit `success()`, which also looks at
+    # `warning-approval`; that job is skipped on every SAFE run, so a SAFE
+    # verdict on main would never have reached this job.
+    if: ${{ !cancelled() && needs.verdict.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Deployment placeholder
+        run: |
+          echo "XPRisk allowed this deployment (verdict passed)."
+          echo "Sprint 6 deploys nothing: no cloud infrastructure is configured. Replace this step with the real deployment."

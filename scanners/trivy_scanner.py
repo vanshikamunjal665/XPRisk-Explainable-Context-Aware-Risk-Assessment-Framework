@@ -36,6 +36,11 @@ class TrivyFinding:
     package_type: str | None = None
     primary_url: str | None = None
     source: str = "trivy"
+    #: ``PkgPath``: where a language package was found inside the image, e.g.
+    #: ``app/lib/foo.jar``. Two copies of the same package at different paths are
+    #: separate findings, so this is part of the finding identity. OS packages
+    #: carry no path and leave it ``None``.
+    package_path: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -82,6 +87,7 @@ def parse_trivy_report(text: str) -> list[TrivyFinding]:
                     target=target,
                     package_type=pkg_type,
                     primary_url=item.get("PrimaryURL"),
+                    package_path=item.get("PkgPath") or None,
                 )
             )
     return findings

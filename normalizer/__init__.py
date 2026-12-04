@@ -49,10 +49,11 @@ Modules
    is importable from the moment the repository skeleton exists.
 """
 
-__all__ = ["Category", "NormalizedFinding", "Severity", "XPRiskFinding", "normalize_checkov", "normalize_collection", "normalize_gitleaks", "normalize_result", "normalize_sonarqube", "normalize_trivy"]
+__all__ = ["Category", "FINDING_ID_SCHEME", "NormalizedFinding", "Severity", "XPRiskFinding", "normalize_checkov", "normalize_collection", "normalize_gitleaks", "normalize_result", "normalize_sonarqube", "normalize_trivy"]
 
 from normalizer.models import Category, NormalizedFinding, Severity, XPRiskFinding  # noqa: E402
 from normalizer.normalizer import (  # noqa: E402
+    FINDING_ID_SCHEME,
     normalize_checkov,
     normalize_collection,
     normalize_gitleaks,

@@ -12,6 +12,7 @@ mutated.
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import datetime, timezone
 from typing import Any
 
@@ -94,9 +95,49 @@ def _now_iso(now: datetime | None) -> str:
     return now.astimezone(timezone.utc).isoformat()
 
 
-def _make_id(tool: str, finding_id: str | None, file: str | None, line: int | None) -> str:
-    """Deterministic finding id from stable attributes."""
-    key = f"{tool}|{finding_id or ''}|{file or ''}|{line if line is not None else ''}"
+#: Version of the finding identity scheme below. Persisted with every stored
+#: assessment so an id can always be traced back to the rule that produced it.
+#: Bump it whenever the identity fields of any scanner change.
+FINDING_ID_SCHEME = "v2"
+
+#: The fields that identify a finding, per scanner (Sprint 3, A2).
+#:
+#: The rule for what goes in: everything needed to tell two genuinely different
+#: findings apart, and nothing that changes between two scans of the same thing.
+#: Timestamps, commit dates, authors, descriptions, fix versions and severities
+#: are therefore excluded. A severity re-rating or a newly published fix version
+#: is the same finding with updated attributes, not a new finding.
+#:
+#: v1 keyed every scanner on ``tool|rule|file|line``. Trivy has no file or line,
+#: so every package affected by the same CVE in the same image shared one id: on
+#: the 651-finding Trivy fixture that gave 368 distinct ids for 651 findings.
+FINDING_IDENTITY_FIELDS: dict[str, tuple[str, ...]] = {
+    "GITLEAKS": ("rule", "file", "start_line", "end_line", "start_column", "end_column", "commit"),
+    "TRIVY": ("vulnerability", "target", "package_type", "package", "installed_version", "package_path"),
+    "CHECKOV": ("check", "check_type", "file", "resource", "start_line", "end_line"),
+    "SONARQUBE": ("rule", "component", "line", "message"),
+}
+
+
+def _make_id(tool: str, **identity: Any) -> str:
+    """Deterministic, reproducible finding id (identity scheme v2).
+
+    The identity is serialised as a JSON array in the fixed field order declared
+    in :data:`FINDING_IDENTITY_FIELDS`, so no value can be confused with a
+    delimiter (``"a|b", "c"`` and ``"a", "b|c"`` hash differently) and a missing
+    value (``null``) is distinct from an empty string. Same inputs, same id, on
+    every machine and every run.
+    """
+
+    fields = FINDING_IDENTITY_FIELDS[tool]
+    unknown = set(identity) - set(fields)
+    if unknown:
+        raise ValueError(f"unknown identity fields for {tool}: {sorted(unknown)}")
+    key = json.dumps(
+        [FINDING_ID_SCHEME, tool, *(identity.get(name) for name in fields)],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
     return "xprisk-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
 
 
@@ -120,7 +161,16 @@ def normalize_gitleaks(
     severity = GITLEAKS_RULE_SEVERITY.get(rule.lower(), GITLEAKS_DEFAULT_SEVERITY)
 
     return XPRiskFinding(
-        id=_make_id("GITLEAKS", finding.rule_id, finding.file, finding.start_line),
+        id=_make_id(
+            "GITLEAKS",
+            rule=finding.rule_id,
+            file=finding.file,
+            start_line=finding.start_line,
+            end_line=finding.end_line,
+            start_column=finding.start_column,
+            end_column=finding.end_column,
+            commit=finding.commit or None,
+        ),
         tool="GITLEAKS",
         category=Category.SECRET,
         severity=severity,
@@ -139,6 +189,8 @@ def normalize_gitleaks(
                 "commit": finding.commit,
                 "start_line": finding.start_line,
                 "end_line": finding.end_line,
+                "start_column": finding.start_column,
+                "end_column": finding.end_column,
                 "severity_policy": GITLEAKS_SEVERITY_POLICY,
                 # Which policy entry produced `severity`. Kept so the
                 # explainability layer can justify the mapping later.
@@ -158,7 +210,15 @@ def normalize_trivy(
     now: datetime | None = None,
 ) -> XPRiskFinding:
     return XPRiskFinding(
-        id=_make_id("TRIVY", finding.vulnerability_id, finding.target, None),
+        id=_make_id(
+            "TRIVY",
+            vulnerability=finding.vulnerability_id,
+            target=finding.target,
+            package_type=finding.package_type,
+            package=finding.package,
+            installed_version=finding.installed_version,
+            package_path=finding.package_path,
+        ),
         tool="TRIVY",
         category=Category.CONTAINER,
         severity=_sev(_TRIVY_SEVERITY, finding.severity, Severity.INFO),
@@ -178,6 +238,7 @@ def normalize_trivy(
                 "package_type": finding.package_type,
                 "primary_url": finding.primary_url,
                 "package": finding.package,
+                "package_path": finding.package_path,
                 "severity_raw": finding.severity,
             },
             **({"data_origin": data_origin} if data_origin else {}),
@@ -196,7 +257,15 @@ def normalize_checkov(
     missing = not (isinstance(finding.severity, str) and finding.severity.strip())
     severity = _sev(_CHECKOV_SEVERITY, finding.severity, Severity.MEDIUM)
     return XPRiskFinding(
-        id=_make_id("CHECKOV", finding.check_id, finding.file_path, finding.start_line),
+        id=_make_id(
+            "CHECKOV",
+            check=finding.check_id,
+            check_type=finding.check_type,
+            file=finding.file_path,
+            resource=finding.resource,
+            start_line=finding.start_line,
+            end_line=finding.end_line,
+        ),
         tool="CHECKOV",
         category=Category.IAC,
         severity=severity,
@@ -236,7 +305,13 @@ def normalize_sonarqube(
     if isinstance(finding.severity, str) and finding.severity.strip():
         severity = _sev({s.value: s for s in Severity}, finding.severity, severity)
     return XPRiskFinding(
-        id=_make_id("SONARQUBE", finding.rule, finding.component, finding.line),
+        id=_make_id(
+            "SONARQUBE",
+            rule=finding.rule,
+            component=finding.component,
+            line=finding.line,
+            message=finding.message,
+        ),
         tool="SONARQUBE",
         category=Category.SOURCE_CODE,
         severity=severity,

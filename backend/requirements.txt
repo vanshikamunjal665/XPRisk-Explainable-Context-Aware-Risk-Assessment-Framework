@@ -20,6 +20,8 @@ SQLAlchemy>=2.0,<3.0
 # psycopg2-binary ships prebuilt Windows wheels, so no local C toolchain or
 # libpq install is required. Preferred over psycopg[binary] for this reason.
 psycopg2-binary>=2.9,<3.0
+# Schema migrations (Sprint 3). backend/alembic.ini, backend/alembic/versions.
+alembic>=1.13,<2.0
 
 # --- HTTP client -----------------------------------------------------------
 # Used for the SonarQube Web API client and by pytest's TestClient.

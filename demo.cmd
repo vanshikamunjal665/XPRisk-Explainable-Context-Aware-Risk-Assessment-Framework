@@ -5,16 +5,15 @@ REM ===========================================================================
 REM
 REM Usage, from the repository root:
 REM
-REM     .\demo.cmd              full demo: pre-flight, scenarios, dashboard
-REM     .\demo.cmd check        pre-flight and scenarios only, no dashboard
+REM     .\demo.cmd              full demo: pre-flight, scenarios, API + dashboard
+REM     .\demo.cmd check        pre-flight and scenarios only, no API or dashboard
 REM
 REM What it deliberately does NOT do
 REM -----------------------------
-REM * It does not start the backend. The dashboard reads the risk engine and the
-REM   SQLite database directly, so the backend is not part of the demo path. It
-REM   is started separately, only if you want to show /health:
-REM
-REM       .\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --port 8000
+REM * The dashboard is an HTTP client of the API (Sprint 5), so step 4 migrates
+REM   the SQLite database, starts the API on port 8000 in a separate window and
+REM   waits for /health before starting Streamlit. Close that window to stop it.
+REM   If something already answers on port 8000, it is used as is.
 REM
 REM * It does not require PostgreSQL, Docker or any security tool to be
 REM   installed. Every scanner adapter degrades to UNAVAILABLE when its tool is
@@ -83,21 +82,38 @@ if not exist "%STREAMLIT%" (
     exit /b 1
 )
 
-echo [4/4] Dashboard
+echo [4/4] API and dashboard
 echo --------------------------------------------------------------
-echo   Starting Streamlit on http://localhost:8501
+"%PY%" -m backend.app.database.init_db
+if errorlevel 1 (
+    echo [FAIL] Database migration failed.
+    exit /b 1
+)
+"%PY%" tools\wait_for_api.py --once
+if errorlevel 1 (
+    echo   Starting the API on http://127.0.0.1:8000 in a new window
+    start "XPRisk API" "%PY%" -m uvicorn backend.app.main:app --port 8000
+)
+"%PY%" tools\wait_for_api.py --timeout 30
+if errorlevel 1 (
+    echo [FAIL] The API did not answer /health within 30 seconds.
+    echo        Check the "XPRisk API" window for the error.
+    exit /b 1
+)
+echo   API ready. Starting Streamlit on http://localhost:8501
 echo.
 echo   Demo order:
-echo     1. Sidebar: Fixture scenario = "Secrets only"
-echo        Environment = development, Exposure = internal      score 36.9  WARNING
-echo        Run assessment
-echo        Switch to production + internet-facing, re-run      score 51.4  WARNING
-echo        Identical findings, different score. That is the contribution.
-echo     2. Scroll to Explanation - the derivation steps and contributors.
-echo     3. Deployment context / Context factors - show the 1.6 cap binding.
-echo     4. Only then, the full-scan preset. Both large presets saturate at
-echo        100.0 / BLOCK; the dashboard warns about this. Say so out loud.
+echo     1. New Assessment: preset "Secrets only", development / internal
+echo        Run assessment                                      score 36.9  WARNING
+echo        Switch to production + internet-facing, run again   score 51.4  WARNING
+echo        Identical findings, different score. Both are labelled FIXTURE.
+echo     2. Explainability - the derivation steps and contributors.
+echo     3. Risk Analysis - the context table shows the 1.6 cap binding.
+echo     4. Deployment History / Overview - both runs stored, on the trend.
+echo     5. Only then, a full-scan preset. Both large presets saturate at
+echo        100.0 / BLOCK; Risk Analysis warns about this. Say so out loud.
 echo.
+
 echo   Close the browser or press Ctrl+C here when finished.
 echo --------------------------------------------------------------
 echo.

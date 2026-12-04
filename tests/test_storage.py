@@ -44,6 +44,7 @@ def _dep(storage, branch="main", env="staging"):
     return storage.create_deployment(commit_id="abc123", branch=branch, environment=env, internet_exposed=True)
 
 
+@pytest.mark.integration
 def test_deployment_finding_riskfactor_creation_and_relationships(storage):
     dep = _dep(storage)
     storage.save_findings(dep.id, [{"tool": "TRIVY", "category": "CONTAINER", "severity": "HIGH", "finding_id": "CVE-1", "metadata": {}}])
@@ -55,6 +56,7 @@ def test_deployment_finding_riskfactor_creation_and_relationships(storage):
     assert dep2.risk_factors[0].deployment_id == dep.id
 
 
+@pytest.mark.integration
 def test_multiple_deployments_remain_separate(storage):
     a = storage.create_deployment(branch="a", environment="dev")
     b = storage.create_deployment(branch="b", environment="prod")
@@ -63,6 +65,7 @@ def test_multiple_deployments_remain_separate(storage):
     assert {d.branch for d in all_deps} == {"a", "b"}
 
 
+@pytest.mark.integration
 def test_findings_scoped_to_deployment(storage):
     a = _dep(storage)
     b = _dep(storage)
@@ -72,6 +75,7 @@ def test_findings_scoped_to_deployment(storage):
     assert len(storage.get_findings_for_deployment(b.id)) == 1
 
 
+@pytest.mark.integration
 def test_historical_query_across_deployments(storage):
     a = _dep(storage)
     b = _dep(storage)
@@ -82,6 +86,7 @@ def test_historical_query_across_deployments(storage):
     assert {f.deployment_id for f in all_f} == {a.id, b.id}
 
 
+@pytest.mark.integration
 def test_filtering(storage):
     a = _dep(storage)
     storage.save_findings(a.id, [
@@ -95,6 +100,7 @@ def test_filtering(storage):
     assert len(storage.query_findings(deployment_id=a.id)) == 3
 
 
+@pytest.mark.integration
 def test_metadata_roundtrip(storage):
     a = _dep(storage)
     meta = {"trivy": {"fixed_version": "1.2.3", "tags": ["x"]}, "data_origin": "FIXTURE"}
@@ -104,6 +110,7 @@ def test_metadata_roundtrip(storage):
     assert f.metadata_["data_origin"] == "FIXTURE"
 
 
+@pytest.mark.integration
 def test_nullable_optional_fields(storage):
     dep = storage.create_deployment(branch="x", environment="dev")
     assert dep.commit_id is None
@@ -113,6 +120,7 @@ def test_nullable_optional_fields(storage):
     assert f.resource is None and f.file is None and f.line is None
 
 
+@pytest.mark.integration
 def test_risk_factors_multiple(storage):
     dep = _dep(storage)
     storage.save_risk_factors(dep.id, [
@@ -124,11 +132,14 @@ def test_risk_factors_multiple(storage):
     assert {f.factor_name for f in factors} == {"env", "exposure"}
 
 
+@pytest.mark.integration
 def test_save_findings_unknown_deployment_errors(storage):
     with pytest.raises(ValueError):
         storage.save_findings(999, [])
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_phase6_normalized_findings_persist(storage):
     collection = ScannerService().collect(
         gitleaks=True, trivy=True, checkov=True, sonarqube=True,

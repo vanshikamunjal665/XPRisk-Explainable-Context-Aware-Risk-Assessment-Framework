@@ -41,6 +41,10 @@ class GitleaksFinding:
     author: str | None = None
     tags: list[str] = field(default_factory=list)
     source: str = "gitleaks"
+    #: Column span of the match. Two secrets matched by the same rule on the same
+    #: line are different findings, and only the columns tell them apart.
+    start_column: int | None = None
+    end_column: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -75,6 +79,8 @@ def parse_gitleaks_report(text: str) -> list[GitleaksFinding]:
                 date=item.get("Date"),
                 author=item.get("Author"),
                 tags=item.get("Tags") if isinstance(item.get("Tags"), list) else [],
+                start_column=item.get("StartColumn"),
+                end_column=item.get("EndColumn"),
             )
         )
     return findings

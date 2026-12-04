@@ -9,6 +9,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, ".")
 
 from normalizer.models import Category, Severity  # noqa: E402
@@ -33,6 +35,9 @@ NOW = datetime(2026, 10, 4, tzinfo=timezone.utc)
 
 # -- Gitleaks ----------------------------------------------------------------
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_gitleaks_normalization_from_fixture():
     from scanners.gitleaks_scanner import parse_gitleaks_report
 
@@ -57,6 +62,9 @@ def test_gitleaks_normalization_from_fixture():
     assert nf.id.startswith("xprisk-")
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_gitleaks_private_key_is_critical():
     """A real `gitleaks dir` run also emits `private-key`; that must be CRITICAL.
 
@@ -75,6 +83,7 @@ def test_gitleaks_private_key_is_critical():
     assert nf.metadata["gitleaks"]["severity_rule"] == "private-key"
 
 
+@pytest.mark.unit
 def test_gitleaks_unmapped_rule_falls_back_to_default():
     """An unknown rule id must not crash and must use the documented default."""
     nf = normalize_gitleaks(
@@ -84,11 +93,13 @@ def test_gitleaks_unmapped_rule_falls_back_to_default():
     assert nf.metadata["gitleaks"]["severity_rule"] == "some-unmapped-rule"
 
 
+@pytest.mark.unit
 def test_gitleaks_rule_matching_is_case_insensitive():
     nf = normalize_gitleaks(GitleaksFinding(rule_id="Private-Key"), now=NOW)
     assert nf.severity is Severity.CRITICAL
 
 
+@pytest.mark.unit
 def test_gitleaks_missing_commit_and_date():
     nf = normalize_gitleaks(GitleaksFinding(rule_id="r", description="d"), now=NOW)
     assert nf.commit_id is None
@@ -98,6 +109,9 @@ def test_gitleaks_missing_commit_and_date():
 
 # -- Trivy -------------------------------------------------------------------
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_trivy_normalization_from_fixture():
     """Normalization against a complete real Trivy scan.
 
@@ -141,6 +155,9 @@ def test_trivy_normalization_from_fixture():
     assert seen == {Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO}
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_trivy_target_split_preserved_across_result_entries():
     """The real scan covers an OS package set and a Python package set.
 
@@ -162,11 +179,13 @@ def test_trivy_target_split_preserved_across_result_entries():
     assert {f.package_type for f in os_findings} == {"debian"}
 
 
+@pytest.mark.unit
 def test_trivy_unknown_severity_maps_to_info():
     nf = normalize_trivy(TrivyFinding(vulnerability_id="CVE-X", severity="UNKNOWN"), now=NOW)
     assert nf.severity is Severity.INFO
 
 
+@pytest.mark.unit
 def test_trivy_missing_fixed_version():
     nf = normalize_trivy(TrivyFinding(vulnerability_id="CVE-X", fixed_version=None), now=NOW)
     assert nf.metadata["trivy"]["fixed_version"] is None
@@ -174,6 +193,9 @@ def test_trivy_missing_fixed_version():
 
 # -- Checkov -----------------------------------------------------------------
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_checkov_normalization_from_fixture():
     """Normalization against a complete real Checkov run.
 
@@ -215,6 +237,7 @@ def test_checkov_normalization_from_fixture():
     }
 
 
+@pytest.mark.unit
 def test_checkov_missing_severity_documented_default():
     nf = normalize_checkov(CheckovFinding(check_id="CKV_1", name="x"), now=NOW)
     assert nf.severity is Severity.MEDIUM
@@ -223,6 +246,8 @@ def test_checkov_missing_severity_documented_default():
 
 # -- SonarQube ---------------------------------------------------------------
 
+@pytest.mark.unit
+@pytest.mark.fixture
 def test_sonarqube_normalization_from_fixture():
     import json
 
@@ -240,6 +265,7 @@ def test_sonarqube_normalization_from_fixture():
     assert nf.metadata["data_origin"] == "FIXTURE"
 
 
+@pytest.mark.unit
 def test_sonarqube_issue_without_line():
     nf = normalize_sonarqube(
         SonarQubeFinding(rule="r", severity="MEDIUM", severity_raw="MINOR", component="c"),
@@ -249,6 +275,7 @@ def test_sonarqube_issue_without_line():
     assert nf.severity is Severity.MEDIUM
 
 
+@pytest.mark.unit
 def test_sonarqube_severity_raw_mapping():
     nf = normalize_sonarqube(SonarQubeFinding(rule="r", severity_raw="BLOCKER"), now=NOW)
     assert nf.severity is Severity.CRITICAL
@@ -262,27 +289,32 @@ def _result(status, scanner="trivy", findings=None, origin=DataOrigin.REAL):
     return ScannerResult(scanner, status, origin, "t", findings=findings or [])
 
 
+@pytest.mark.unit
 def test_no_findings_yields_empty():
     assert normalize_result(_result(ScannerStatus.NO_FINDINGS)) == []
 
 
+@pytest.mark.unit
 def test_unavailable_failed_malformed_timeout_yield_empty():
     for status in (ScannerStatus.UNAVAILABLE, ScannerStatus.FAILED, ScannerStatus.MALFORMED, ScannerStatus.TIMEOUT):
         assert normalize_result(_result(status, findings=[TrivyFinding(vulnerability_id="CVE-1")])) == []
 
 
+@pytest.mark.unit
 def test_multiple_findings_and_empty_list():
     res = _result(ScannerStatus.SUCCESS, findings=[TrivyFinding(vulnerability_id=f"CVE-{i}") for i in range(3)])
     assert len(normalize_result(res, now=NOW)) == 3
     assert normalize_result(_result(ScannerStatus.SUCCESS, findings=[])) == []
 
 
+@pytest.mark.unit
 def test_real_origin_preserved():
     res = _result(ScannerStatus.SUCCESS, findings=[TrivyFinding(vulnerability_id="CVE-1")], origin=DataOrigin.REAL)
     out = normalize_result(res, now=NOW)
     assert out[0].metadata["data_origin"] == "REAL"
 
 
+@pytest.mark.unit
 def test_missing_optional_fields_do_not_crash():
     res = _result(ScannerStatus.SUCCESS, scanner="gitleaks", findings=[GitleaksFinding()])
     out = normalize_result(res, now=NOW)
@@ -290,6 +322,7 @@ def test_missing_optional_fields_do_not_crash():
     assert out[0].finding_id is None
 
 
+@pytest.mark.unit
 def test_raw_result_not_mutated():
     findings = [TrivyFinding(vulnerability_id="CVE-1", severity="HIGH")]
     res = _result(ScannerStatus.SUCCESS, findings=findings)
@@ -298,6 +331,7 @@ def test_raw_result_not_mutated():
     assert res.findings[0].vulnerability_id == "CVE-1"
 
 
+@pytest.mark.unit
 def test_deterministic_ids():
     a = normalize_trivy(TrivyFinding(vulnerability_id="CVE-1"), now=NOW)
     b = normalize_trivy(TrivyFinding(vulnerability_id="CVE-1"), now=NOW)
@@ -306,6 +340,9 @@ def test_deterministic_ids():
 
 # -- collection normalization -------------------------------------------------
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_collection_normalization_fixture_mode():
     svc = ScannerService()
     collection = svc.collect(
