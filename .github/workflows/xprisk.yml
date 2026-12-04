@@ -323,12 +323,13 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
           SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
         run: |
-          if [ -n "$SONAR_TOKEN" ] && [ -n "$SONAR_HOST_URL" ] && [ -n "$SONAR_PROJECT_KEY" ]; then
+          if [ -n "$SONAR_TOKEN" ] && [ -n "$SONAR_HOST_URL" ] && [ -n "$SONAR_PROJECT_KEY" ] && [ -n "$SONAR_ORGANIZATION" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=SonarQube not configured::Set the SONAR_TOKEN and SONAR_HOST_URL secrets and the SONAR_PROJECT_KEY variable to include SonarQube (docs/ci-cd.md)."
+            echo "::notice title=SonarQube not configured::Set the SONAR_TOKEN and SONAR_HOST_URL secrets and the SONAR_PROJECT_KEY and SONAR_ORGANIZATION variables to include SonarQube (docs/ci-cd.md)."
           fi
       - name: SonarQube analysis
         id: analysis
@@ -341,6 +342,7 @@ jobs:
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
         with:
           args: >
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
             -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
             -Dsonar.exclusions=fixtures/**,reports/**,tests/**
       - name: Fetch SonarQube issues

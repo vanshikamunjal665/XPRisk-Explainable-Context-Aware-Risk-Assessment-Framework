@@ -126,7 +126,7 @@ evaluation, so failing tests also stop the deployment.
 | Gitleaks | 8.30.1 | Release tarball, SHA-256 verified | exit 0 (no leaks) or 1 (leaks) | `demo-app/scenarios/<s>` / same / `demo-app/app` |
 | Trivy | 0.75.0 | Release tarball, SHA-256 verified | exit 0 (`--exit-code 0`) | Image built from `Dockerfile.clean` / `Dockerfile.vulnerable` / `demo-app/Dockerfile` (the deployable demo application image) |
 | Checkov | 3.3.22 | `pip install checkov==3.3.22` in its own virtualenv | exit 0 (`--soft-fail`) | `infrastructure/scenarios/<s>` (Terraform) / same / `demo-app/Dockerfile` (dockerfile) |
-| SonarQube | server | `SonarSource/sonarqube-scan-action` (SHA-pinned), then `cli sonarqube-issues` | issues fetched after the server finishes the analysis | the repository, excluding `fixtures/`, `reports/` and `tests/` |
+| SonarQube | SonarQube Server or SonarCloud (`SONAR_HOST_URL=https://sonarcloud.io`); SonarCloud requires `SONAR_ORGANIZATION` (passed as `-Dsonar.organization`) plus `SONAR_PROJECT_KEY` | `SonarSource/sonarqube-scan-action` (SHA-pinned), then `cli sonarqube-issues` | issues fetched after the server/cloud finishes the analysis | the repository, excluding `fixtures/`, `reports/` and `tests/` |
 
 These versions are the ones used for the recorded runs in `fixtures/`. Gitleaks
 uses `fixtures/gitleaks/gitleaks.toml`, which is real configuration despite its
@@ -252,9 +252,10 @@ uses it instead. Until then the check fails closed.
 
 | Name | Kind | Purpose |
 |---|---|---|
-| `SONAR_TOKEN` | secret | SonarQube token (analysis plus `api/issues/search`) |
-| `SONAR_HOST_URL` | secret | e.g. `https://sonarqube.example.com` |
-| `SONAR_PROJECT_KEY` | variable | the SonarQube project key |
+| `SONAR_TOKEN` | secret | SonarQube/SonarCloud token (analysis plus `api/issues/search`) |
+| `SONAR_HOST_URL` | secret | SonarQube Server URL (e.g. `https://sonarqube.example.com`) or SonarCloud `https://sonarcloud.io` |
+| `SONAR_PROJECT_KEY` | variable | SonarQube project key (SonarCloud project key when using SonarCloud) |
+| `SONAR_ORGANIZATION` | variable | SonarCloud organization key (required when the analysis is run with `-Dsonar.organization`; for SonarCloud, set to the organization key such as `vanshikamunjal665`) |
 | `XPRISK_REQUIRE_SONARQUBE` | variable | `true`: a missing SonarQube configuration is an error rather than "not configured" |
 | `XPRISK_SCENARIO` | variable | default target set: `app` (default), `clean` or `insecure`. Leave it unset unless a different default is wanted |
 | `XPRISK_ENVIRONMENT` | variable | scoring context for pushes and manual runs (default `production`; PRs use `staging`) |
