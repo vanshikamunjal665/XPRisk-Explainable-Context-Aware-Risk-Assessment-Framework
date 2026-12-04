@@ -34,7 +34,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -54,13 +54,17 @@ def _utcnow() -> datetime:
 
 class Deployment(Base):
     __tablename__ = "deployments"
+    #: Phase 17: one history stream is (project, branch, environment, source), read in time order.
+    __table_args__ = (
+        Index("ix_deployments_stream", "project", "branch", "environment", "assessment_source", "timestamp"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     commit_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
-    branch: Mapped[str] = mapped_column(String(255), nullable=False, default="")
-    environment: Mapped[str] = mapped_column(String(64), nullable=False, default="development")
+    branch: Mapped[str] = mapped_column(String(255), nullable=False, default="", index=True)
+    environment: Mapped[str] = mapped_column(String(64), nullable=False, default="development", index=True)
     internet_exposed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow, index=True)
     risk_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     #: The final decision: the more restrictive of the score band and the
     #: scanner-coverage floor. What a gate reads.
@@ -96,6 +100,11 @@ class Deployment(Base):
     #: scanner name -> ``REAL`` | ``FIXTURE`` for every scanner whose output was used.
     data_origins: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
 
+    # -- Phase 17: history identity ---------------------------------------------
+    #: Repository or project the assessment belongs to (e.g. ``owner/repo``).
+    #: NULL means not recorded: such a row is never compared with another.
+    project: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
     findings: Mapped[list["Finding"]] = relationship(
         back_populates="deployment",
         cascade="all, delete-orphan",
@@ -127,7 +136,7 @@ class Finding(Base):
     tool: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     category: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     severity: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
-    finding_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    finding_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     resource: Mapped[str | None] = mapped_column(Text, nullable=True)
     file: Mapped[str | None] = mapped_column(Text, nullable=True)
     line: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -166,3 +175,112 @@ class RiskFactor(Base):
     position: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     deployment: Mapped["Deployment"] = relationship(back_populates="risk_factors")
+
+
+# -- Phase 17: finding lifecycle ---------------------------------------------------------
+#
+# Derived from the immutable rows above; never the other way round. Deleting all
+# three tables loses nothing that cannot be rebuilt by reprocessing assessments.
+
+
+class AssessmentComparison(Base):
+    """One row per processed assessment: how (and whether) it was compared."""
+
+    __tablename__ = "assessment_comparisons"
+    #: Unique: processing an assessment twice is a no-op, not a second set of events.
+    __table_args__ = (UniqueConstraint("deployment_id", name="uq_assessment_comparison_deployment"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    deployment_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("deployments.id", ondelete="CASCADE"), nullable=False
+    )
+    #: SHA-256 of (project, branch, environment, source); NULL when the stream is unknown.
+    stream_key: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    #: ``COMPARED`` | ``NO_BASELINE`` | ``NOT_COMPARABLE``.
+    status: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    baseline_deployment_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("deployments.id", ondelete="SET NULL"), nullable=True
+    )
+    #: Why the assessment could not be compared, in plain words. Empty when compared.
+    reasons: Mapped[list[Any]] = mapped_column(JsonType, nullable=False, default=list)
+    #: state -> number of lifecycle events this assessment produced.
+    counts: Mapped[dict[str, Any]] = mapped_column(JsonType, nullable=False, default=dict)
+    processed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class FindingLifecycleEvent(Base):
+    """Append-only: what one assessment established about one finding."""
+
+    __tablename__ = "finding_lifecycle_events"
+    __table_args__ = (
+        UniqueConstraint("deployment_id", "tool", "finding_uid", name="uq_lifecycle_event"),
+        Index("ix_lifecycle_events_stream_state", "stream_key", "state"),
+        Index("ix_lifecycle_events_state_tool", "state", "tool"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    deployment_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("deployments.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    stream_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    tool: Mapped[str] = mapped_column(String(32), nullable=False)
+    finding_uid: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    data_origin: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    #: ``NEW`` | ``PERSISTENT`` | ``RESOLVED`` | ``RECURRING`` | ``UNKNOWN``.
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: The compatible assessment this one was compared with.
+    baseline_deployment_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("deployments.id", ondelete="SET NULL"), nullable=True
+    )
+    #: Snapshot of the finding as last observed (for RESOLVED: as in the baseline).
+    severity: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    category: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    rule: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    resource: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Affected package (Trivy only; from the finding's metadata).
+    package: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    reason: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class FindingHistory(Base):
+    """Current state of one finding in one history stream (a projection of the events)."""
+
+    __tablename__ = "finding_histories"
+    __table_args__ = (
+        UniqueConstraint("stream_key", "tool", "data_origin", "finding_uid", name="uq_finding_history"),
+        Index("ix_finding_histories_stream_state", "stream_key", "state"),
+        Index("ix_finding_histories_project_branch", "project", "branch", "environment"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    stream_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    project: Mapped[str] = mapped_column(String(255), nullable=False)
+    branch: Mapped[str] = mapped_column(String(255), nullable=False)
+    environment: Mapped[str] = mapped_column(String(64), nullable=False)
+    assessment_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    tool: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    data_origin: Mapped[str] = mapped_column(String(16), nullable=False)
+    finding_uid: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    severity: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    category: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    rule: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    resource: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Affected package (Trivy only; from the finding's metadata).
+    package: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    state: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    first_seen_deployment_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("deployments.id", ondelete="CASCADE"), nullable=False
+    )
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_deployment_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("deployments.id", ondelete="CASCADE"), nullable=False
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    resolved_deployment_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("deployments.id", ondelete="SET NULL"), nullable=True
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    times_resolved: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    recurrence_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: Resolved and not yet seen again in a compatible assessment.
+    awaiting_recurrence: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

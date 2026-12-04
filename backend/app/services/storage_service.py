@@ -118,6 +118,12 @@ class StorageService:
             session_factory = make_session_factory(make_engine())
         self._sf = session_factory
 
+    @property
+    def session_factory(self) -> sessionmaker[Session]:
+        """The factory this service opens sessions from (used by the history service)."""
+
+        return self._sf
+
     @contextmanager
     def _session(self, session: Session | None) -> Iterator[Session]:
         """Join the caller's transaction, or run in a new one that commits."""
@@ -193,6 +199,7 @@ class StorageService:
         limit: int = 50,
         offset: int = 0,
         newest_first: bool = True,
+        project: str | None = None,
     ) -> tuple[list[Deployment], int]:
         """One page of deployments matching the filters, and the total match count.
 
@@ -210,6 +217,8 @@ class StorageService:
             conditions.append(Deployment.branch == branch)
         if source is not None:
             conditions.append(Deployment.assessment_source == source)
+        if project is not None:
+            conditions.append(Deployment.project == project)
         if since is not None:
             conditions.append(Deployment.timestamp >= as_utc(since))
         if until is not None:
@@ -347,6 +356,66 @@ class StorageService:
             )
             return list(s.scalars(stmt)), int(total)
 
+    def search_findings(
+        self,
+        *,
+        tool: str | None = None,
+        severity: str | None = None,
+        category: str | None = None,
+        deployment_id: int | None = None,
+        environment: str | None = None,
+        branch: str | None = None,
+        finding_uid: str | None = None,
+        rule: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list[tuple[Finding, Deployment]], int]:
+        """Findings across every deployment, each with its deployment row, and the total.
+
+        Ordered by deployment, newest first (timestamp, then id), then by finding
+        id, so pages are stable. ``since``/``until`` bound the *deployment's*
+        timestamp. Neither side's relationships are loaded.
+        """
+
+        conditions = []
+        if tool is not None:
+            conditions.append(Finding.tool == tool)
+        if severity is not None:
+            conditions.append(Finding.severity == severity)
+        if category is not None:
+            conditions.append(Finding.category == category)
+        if deployment_id is not None:
+            conditions.append(Finding.deployment_id == deployment_id)
+        if finding_uid is not None:
+            conditions.append(Finding.finding_uid == finding_uid)
+        if rule is not None:
+            conditions.append(Finding.finding_id == rule)
+        if environment is not None:
+            conditions.append(Deployment.environment == environment)
+        if branch is not None:
+            conditions.append(Deployment.branch == branch)
+        if since is not None:
+            conditions.append(Deployment.timestamp >= as_utc(since))
+        if until is not None:
+            conditions.append(Deployment.timestamp <= as_utc(until))
+        joined = select(Finding, Deployment).join(Deployment, Finding.deployment_id == Deployment.id)
+        with session_scope(self._sf) as s:
+            total = s.scalar(
+                select(func.count()).select_from(Finding)
+                .join(Deployment, Finding.deployment_id == Deployment.id)
+                .where(*conditions)
+            ) or 0
+            stmt = (
+                joined.where(*conditions)
+                .options(raiseload(Finding.deployment), raiseload(Deployment.findings), raiseload(Deployment.risk_factors))
+                .order_by(Deployment.timestamp.desc(), Deployment.id.desc(), Finding.id.asc())
+                .limit(limit)
+                .offset(offset)
+            )
+            return [(f, d) for f, d in s.execute(stmt).all()], int(total)
+
     # -- risk factors -------------------------------------------------------
 
     def save_risk_factors(
@@ -403,6 +472,7 @@ class StorageService:
         timestamp: datetime | None = None,
         assessment_source: str | None = None,
         data_origins: Mapping[str, str] | None = None,
+        project: str | None = None,
     ) -> Deployment:
         """Persist one complete assessment atomically (A7) and completely (B1).
 
@@ -442,6 +512,7 @@ class StorageService:
             "scanner_errors": [dict(e) for e in (errors or [])],
             "finding_id_scheme": finding_id_scheme,
             "assessment_source": assessment_source,
+            "project": project,
             "data_origins": (
                 {str(k): str(_enum_value(v)) for k, v in data_origins.items()}
                 if data_origins is not None

@@ -31,6 +31,18 @@ SEVERITY_COLORS = {
     "INFO": "#64748B",
 }
 COVERAGE_COLORS = {"FULL": "#16A34A", "PARTIAL": "#D97706", "NONE": "#DC2626"}
+LIFECYCLE_STATES = ["NEW", "PERSISTENT", "RECURRING", "RESOLVED", "UNKNOWN"]
+LIFECYCLE_COLORS = {"NEW": "#DC2626", "PERSISTENT": "#D97706", "RECURRING": "#7C3AED", "RESOLVED": "#16A34A",
+                    "UNKNOWN": "#64748B"}
+#: What each ``assessment_state`` from the analytics API means, in words.
+ASSESSMENT_STATE_TEXT = {
+    "FINDINGS": "complete coverage, findings reported",
+    "NO_FINDINGS": "complete coverage, no findings",
+    "INCOMPLETE": "some selected scanners did not complete",
+    "SCANNERS_UNAVAILABLE": "no selected scanner completed",
+    "NO_SCANNER_DATA": "no scanner was selected",
+    "NOT_RECORDED": "stored before complete records",
+}
 
 _SECRET_PATTERNS = [
     re.compile(r"AKIA[0-9A-Z]{16}"),
@@ -341,3 +353,106 @@ def fix_rows(findings_to_fix: Iterable[dict]) -> list[dict[str, Any]]:
         }
         for f in findings_to_fix
     ]
+
+
+# -- historical analytics (Phase 17) --------------------------------------------------------------
+
+
+def lifecycle_counts(counts: dict[str, int] | None) -> list[tuple[str, int]]:
+    return ordered_counts(counts, LIFECYCLE_STATES)
+
+
+def lifecycle_rows(items: Iterable[dict]) -> list[dict[str, Any]]:
+    """``GET /analytics/findings/lifecycle`` items as table rows."""
+
+    return [{
+        "state": i.get("state"),
+        "tool": i.get("tool"),
+        "severity": i.get("severity") or "—",
+        "rule": redact_text(i.get("rule")) or "—",
+        "target": redact_text(i.get("package") or i.get("resource")) or "—",
+        "origin": i.get("data_origin"),
+        "first_seen": parse_time(i.get("first_seen_at")),
+        "first_seen_in": f"#{i.get('first_seen_deployment_id')}",
+        "last_seen": parse_time(i.get("last_seen_at")),
+        "last_seen_in": f"#{i.get('last_seen_deployment_id')}",
+        "resolved": parse_time(i.get("resolved_at")),
+        "times_resolved": i.get("times_resolved"),
+        "recurrences": i.get("recurrence_count"),
+        "project": i.get("project"),
+        "branch": i.get("branch"),
+        "finding_uid": i.get("finding_uid"),
+    } for i in items]
+
+
+def event_rows(items: Iterable[dict]) -> list[dict[str, Any]]:
+    """``GET /analytics/findings/{new,resolved,recurring}`` and comparison items as rows."""
+
+    return [{
+        "deployment": f"#{i['deployment_id']}" if i.get("deployment_id") else "—",
+        "when": parse_time(i.get("timestamp")),
+        "state": i.get("state"),
+        "tool": i.get("tool"),
+        "severity": i.get("severity") or "—",
+        "rule": redact_text(i.get("rule")) or "—",
+        "target": redact_text(i.get("package") or i.get("resource")) or "—",
+        "baseline": f"#{i['baseline_deployment_id']}" if i.get("baseline_deployment_id") else "—",
+        "finding_uid": i.get("finding_uid"),
+    } for i in items]
+
+
+def change_label(change: dict | None) -> str:
+    """A score change in words; never "improved" unless the API said so."""
+
+    change = change or {}
+    direction = change.get("direction")
+    if direction is None:
+        return f"not comparable: {change.get('reason') or 'no compatible baseline'}"
+    delta = change.get("risk_score_delta")
+    shown = f" ({delta:+.1f})" if isinstance(delta, (int, float)) else ""
+    return f"{direction}{shown} vs #{change.get('baseline_deployment_id')}"
+
+
+def analytics_trend_rows(points: Iterable[dict]) -> list[dict[str, Any]]:
+    """``GET /analytics/risk-trends`` points (newest first) as oldest-first rows."""
+
+    rows = []
+    for p in reversed(list(points)):
+        rows.append({
+            "timestamp": parse_time(p.get("timestamp")),
+            "deployment": f"#{p.get('deployment_id')}",
+            "risk_score": p.get("risk_score"),
+            "base_score": p.get("base_score"),
+            "uplift": p.get("uplift"),
+            "decision": p.get("decision") or "—",
+            "coverage": p.get("coverage_level") or "—",
+            "assessment": ASSESSMENT_STATE_TEXT.get(p.get("assessment_state"), p.get("assessment_state")),
+            "origin": p.get("data_origin"),
+            "change": change_label(p.get("change")),
+            "branch": p.get("branch") or "—",
+            "environment": p.get("environment"),
+        })
+    return rows
+
+
+def scanner_summary_rows(scanners: Iterable[dict]) -> list[dict[str, Any]]:
+    """One row per scanner; missing data stays visibly missing, never 0."""
+
+    rows = []
+    for s in scanners:
+        if s.get("data") != "AVAILABLE":
+            rows.append({"scanner": s.get("tool"), "selected_in": 0, "statuses": "no data",
+                         "new": None, "resolved": None, "persistent": None, "open": None})
+            continue
+        events = s.get("lifecycle_events") or {}
+        statuses = s.get("status_counts") or {}
+        rows.append({
+            "scanner": s.get("tool"),
+            "selected_in": s.get("assessments_selected"),
+            "statuses": ", ".join(f"{k} {v}" for k, v in sorted(statuses.items())),
+            "new": events.get("NEW"),
+            "resolved": events.get("RESOLVED"),
+            "persistent": events.get("PERSISTENT"),
+            "open": sum((s.get("open_by_severity") or {}).values()),
+        })
+    return rows

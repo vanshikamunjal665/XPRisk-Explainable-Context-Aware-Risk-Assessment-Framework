@@ -22,6 +22,9 @@ from risk_engine.scoring import interpolate_score  # noqa: E402
 from risk_engine.settings import RiskSettings  # noqa: E402
 from risk_engine.thresholds import Decision  # noqa: E402
 
+#: Test categories (README section 15): see `pytest -m <marker>`.
+pytestmark = [pytest.mark.unit]
+
 MODEL = ContextModel()
 DEV = MODEL.build(environment="development", exposure="internal", change_status="existing")
 PROD = MODEL.build(environment="production", exposure="internet-facing", change_status="new")

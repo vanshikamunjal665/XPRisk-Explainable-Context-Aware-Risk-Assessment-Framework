@@ -61,6 +61,9 @@ class EvaluateRiskRequest(BaseModel):
     context: ScanContext = Field(default_factory=ScanContext)
     branch: str = Field("", max_length=255)
     commit_id: str | None = Field(None, max_length=255)
+    #: Phase 17: the repository or project (e.g. ``owner/repo``). History is only
+    #: compared within one project; omitted means "not recorded" and never compared.
+    project: str | None = Field(None, min_length=1, max_length=255, pattern=r"^\S(.*\S)?$")
     reports: dict[ScannerName, ScannerReportInput] = Field(default_factory=dict)
     failed_scanners: dict[ScannerName, ScannerFailureInput] = Field(
         default_factory=dict,
@@ -90,6 +93,7 @@ class EvaluateRiskRequest(BaseModel):
             ),
             commit_id=self.commit_id,
             branch=self.branch,
+            project=self.project,
             environment=self.context.environment,
             exposure=self.context.exposure,
             change_status=self.context.change_status,

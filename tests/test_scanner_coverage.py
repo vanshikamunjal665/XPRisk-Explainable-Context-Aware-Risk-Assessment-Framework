@@ -152,6 +152,7 @@ def _scan(client: TestClient, selected=ALL, context=None, fixtures=None) -> dict
 # -- status classification ---------------------------------------------------
 
 
+@pytest.mark.unit
 def test_every_scanner_status_is_classified():
     """No ScannerStatus may be left unclassified, or it would silently pass."""
 
@@ -159,6 +160,7 @@ def test_every_scanner_status_is_classified():
     assert not COMPLETED_STATUSES & INCOMPLETE_STATUSES
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize("status", ["SUCCESS", "NO_FINDINGS"])
 def test_completed_statuses_give_full_coverage(status):
     coverage = evaluate_coverage({"gitleaks": status})
@@ -166,6 +168,7 @@ def test_completed_statuses_give_full_coverage(status):
     assert coverage.floor is Decision.SAFE
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize("status", sorted(INCOMPLETE_STATUSES))
 def test_incomplete_statuses_give_no_coverage(status):
     coverage = evaluate_coverage({"gitleaks": status})
@@ -173,16 +176,19 @@ def test_incomplete_statuses_give_no_coverage(status):
     assert coverage.floor is Decision.BLOCK
 
 
+@pytest.mark.unit
 def test_an_unknown_status_fails_closed():
     assert evaluate_coverage({"gitleaks": "SOMETHING_NEW"}).level is CoverageLevel.NONE
 
 
+@pytest.mark.unit
 def test_enum_statuses_are_accepted():
     coverage = evaluate_coverage({"a": ScannerStatus.SUCCESS, "b": ScannerStatus.TIMEOUT})
     assert coverage.level is CoverageLevel.PARTIAL
     assert coverage.completed == ("a",)
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize("score_decision", list(Decision))
 def test_coverage_never_lowers_a_decision(score_decision):
     for statuses in ({"a": "SUCCESS"}, {"a": "SUCCESS", "b": "FAILED"}, {"a": "FAILED"}, {}):
@@ -190,6 +196,7 @@ def test_coverage_never_lowers_a_decision(score_decision):
         assert final.severity_rank >= score_decision.severity_rank
 
 
+@pytest.mark.unit
 def test_policy_refuses_safe_for_no_coverage():
     with pytest.raises(ValueError, match="cannot be SAFE"):
         CoveragePolicy(none_decision=Decision.SAFE)
@@ -198,6 +205,7 @@ def test_policy_refuses_safe_for_no_coverage():
 # -- A1: the scenarios, end to end through POST /scan ------------------------
 
 
+@pytest.mark.integration
 def test_all_scanners_unavailable_is_never_safe(storage):
     """The audit's reproduction: four UNAVAILABLE tools in production scored 0.0 SAFE."""
 
@@ -213,6 +221,7 @@ def test_all_scanners_unavailable_is_never_safe(storage):
     assert storage.list_deployments()[0].decision == "BLOCK", "the gate reads the stored value"
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(
     "status", [ScannerStatus.FAILED, ScannerStatus.MALFORMED, ScannerStatus.TIMEOUT]
 )
@@ -225,6 +234,7 @@ def test_all_scanners_failed_is_never_safe(storage, status):
     assert body["coverage"]["level"] == "NONE"
 
 
+@pytest.mark.integration
 def test_a_crashing_adapter_counts_as_failed(storage):
     """An adapter that raises is turned into FAILED by collect, and is not coverage."""
 
@@ -239,6 +249,7 @@ def test_a_crashing_adapter_counts_as_failed(storage):
     assert body["decision"] == "BLOCK"
 
 
+@pytest.mark.integration
 def test_selecting_no_scanner_is_never_safe(storage):
     body = _scan(_client(storage), selected=())
 
@@ -250,6 +261,8 @@ def test_selecting_no_scanner_is_never_safe(storage):
     assert storage.list_deployments()[0].decision == "BLOCK"
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_partial_failure_raises_a_safe_score_to_warning(storage):
     """Gitleaks ran clean, Trivy did not: the clean score must not read as SAFE."""
 
@@ -264,6 +277,8 @@ def test_partial_failure_raises_a_safe_score_to_warning(storage):
     assert [s["scanner"] for s in body["coverage"]["incomplete"]] == ["trivy"]
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_partial_failure_never_lowers_a_block(storage):
     """24 real Checkov findings already BLOCK; a missing Trivy must not soften that."""
 
@@ -275,6 +290,8 @@ def test_partial_failure_never_lowers_a_block(storage):
     assert body["decision"] == "BLOCK"
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_a_successful_scan_with_zero_findings_is_safe(storage):
     """NO_FINDINGS is evidence, not a failure."""
 
@@ -287,6 +304,8 @@ def test_a_successful_scan_with_zero_findings_is_safe(storage):
     assert body["decision"] == body["score_decision"] == "SAFE"
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_a_successful_scan_with_findings_keeps_its_score_decision(storage):
     """Full coverage changes nothing: the documented 51.36 WARNING still holds."""
 
@@ -302,6 +321,7 @@ def test_a_successful_scan_with_findings_keeps_its_score_decision(storage):
 # -- A1: the explanation and recommendation say why --------------------------
 
 
+@pytest.mark.integration
 def test_the_explanation_reports_the_coverage_override(storage):
     body = _scan(_client(storage, _scanners()))
     explanation = body["explanation"]
@@ -324,6 +344,8 @@ def test_the_explanation_reports_the_coverage_override(storage):
     assert explanation["derivation"][-1]["value"] == 2.0  # BLOCK
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_the_recommendation_asks_for_coverage_first(storage):
     body = _scan(_client(storage, _scanners(gitleaks=_real("gitleaks", SECRETS_CLEAN))),
                  selected=("gitleaks", "trivy"))
@@ -336,6 +358,8 @@ def test_the_recommendation_asks_for_coverage_first(storage):
     assert "trivy" in recommendation["coverage_actions"][0]
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_full_coverage_adds_no_coverage_actions(storage):
     body = _scan(_client(storage, _scanners(gitleaks=_real("gitleaks", SECRETS))),
                  selected=("gitleaks",))
@@ -343,6 +367,8 @@ def test_full_coverage_adds_no_coverage_actions(storage):
     assert not body["recommendation"]["action"].startswith("Restore")
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
 def test_the_score_can_still_be_rederived_with_coverage():
     """Coverage adds steps; it must not disturb the score arithmetic."""
 
@@ -364,6 +390,7 @@ def test_the_score_can_still_be_rederived_with_coverage():
     assert explanation.risk_score == assessment.risk_score
 
 
+@pytest.mark.unit
 def test_without_coverage_the_explanation_is_unchanged():
     """Backward compatibility for every caller that does not pass coverage."""
 
@@ -387,12 +414,15 @@ def test_without_coverage_the_explanation_is_unchanged():
 # -- A1: the coverage policy is configurable --------------------------------
 
 
+@pytest.mark.unit
 def test_coverage_policy_defaults(clean_env):
     policy = get_coverage_policy()
     assert policy.none_decision is Decision.BLOCK
     assert policy.partial_decision is Decision.WARNING
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_coverage_policy_env_overrides_reach_the_decision(clean_env, storage):
     clean_env.setenv("XPRISK_COVERAGE_NONE_DECISION", "warning")
     clean_env.setenv("XPRISK_COVERAGE_PARTIAL_DECISION", "SAFE")
@@ -409,12 +439,14 @@ def test_coverage_policy_env_overrides_reach_the_decision(clean_env, storage):
     assert partial["decision"] == "SAFE"
 
 
+@pytest.mark.unit
 def test_a_safe_no_coverage_policy_is_rejected_at_startup(clean_env):
     clean_env.setenv("XPRISK_COVERAGE_NONE_DECISION", "SAFE")
     with pytest.raises(ValidationError, match="COVERAGE_NONE_DECISION"):
         RiskModelSettings(_env_file=None)
 
 
+@pytest.mark.unit
 def test_an_unknown_coverage_decision_is_rejected():
     with pytest.raises(ValidationError):
         RiskModelSettings(_env_file=None, coverage_partial_decision="MAYBE")
@@ -436,10 +468,14 @@ def _service_decision(storage: StorageService) -> str:
     return outcome.decision
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_default_thresholds_apply_when_no_variable_is_set(clean_env, storage):
     assert _service_decision(storage) == "WARNING"
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 @pytest.mark.parametrize(
     "variable, value, expected",
     [
@@ -453,6 +489,8 @@ def test_threshold_variables_change_the_scan_service_decision(clean_env, storage
     assert _service_decision(storage) == expected
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_threshold_variables_change_the_api_decision(clean_env, storage):
     clean_env.setenv("XPRISK_THRESHOLD_SAFE", "40")
     reset_settings_cache()
@@ -467,6 +505,8 @@ def test_threshold_variables_change_the_api_decision(clean_env, storage):
     assert body["explanation"]["settings_snapshot"]["threshold_safe"] == 40.0
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_weight_variables_change_the_score(clean_env, storage):
     """Not just thresholds: every XPRISK_* scoring variable is injected."""
 
@@ -478,6 +518,8 @@ def test_weight_variables_change_the_score(clean_env, storage):
     assert outcome.risk_score > 36.915
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_the_dashboard_shows_the_result_of_the_apis_configuration(clean_env, storage):
     """Sprint 5: the dashboard has no scoring configuration of its own.
 
@@ -506,6 +548,8 @@ def test_the_dashboard_shows_the_result_of_the_apis_configuration(clean_env, sto
     assert shown["coverage"]["level"] == direct.coverage["level"] == "FULL"
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_the_dashboard_applies_coverage_to_an_unreadable_fixture(clean_env, storage, monkeypatch):
     """A preset whose file cannot be read must not render as SAFE.
 
@@ -537,6 +581,7 @@ def test_the_dashboard_applies_coverage_to_an_unreadable_fixture(clean_env, stor
 # -- A3: one database URL for /health and storage ---------------------------
 
 
+@pytest.mark.unit
 def test_database_url_defaults_to_the_single_declared_sqlite_url(clean_env, tmp_path):
     clean_env.chdir(tmp_path)  # no .env here
     reset_settings_cache()
@@ -544,6 +589,7 @@ def test_database_url_defaults_to_the_single_declared_sqlite_url(clean_env, tmp_
     assert AppSettings(_env_file=None).database_url == DEFAULT_SQLITE_URL
 
 
+@pytest.mark.integration
 def test_database_url_from_the_environment_reaches_storage_and_health(clean_env, tmp_path):
     url = f"sqlite:///{(tmp_path / 'env.db').as_posix()}"
     clean_env.setenv("DATABASE_URL", url)
@@ -553,6 +599,7 @@ def test_database_url_from_the_environment_reaches_storage_and_health(clean_env,
     assert StorageService()._sf.kw["bind"].url == make_url(url)
 
 
+@pytest.mark.integration
 def test_database_url_from_dot_env_reaches_storage(clean_env, tmp_path):
     """The audit's reproduction: DATABASE_URL only in .env used to be ignored by storage."""
 
@@ -566,6 +613,8 @@ def test_database_url_from_dot_env_reaches_storage(clean_env, tmp_path):
     assert StorageService()._sf.kw["bind"].url == make_url(url), "storage must follow .env too"
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_the_api_writes_to_the_database_health_checks(clean_env, tmp_path):
     """No injected service: the app must build its storage from its own settings."""
 

@@ -80,6 +80,7 @@ class ScanRequest:
     # Deployment identity
     commit_id: str | None = None
     branch: str = ""
+    project: str | None = None
     environment: str = "development"
     exposure: str = "internal"
     change_status: str = "new"
@@ -251,6 +252,7 @@ class EvaluateRequest:
     failures: tuple[ScannerFailure, ...] = ()
     commit_id: str | None = None
     branch: str = ""
+    project: str | None = None
     environment: str = "development"
     exposure: str = "internal"
     change_status: str = "new"
@@ -406,6 +408,7 @@ class ScanService:
             source="scan",
             commit_id=request.commit_id,
             branch=request.branch,
+            project=request.project,
             environment=request.environment,
             exposure=request.exposure,
             change_status=request.change_status,
@@ -427,10 +430,19 @@ class ScanService:
             source="evaluate",
             commit_id=request.commit_id,
             branch=request.branch,
+            project=request.project,
             environment=request.environment,
             exposure=request.exposure,
             change_status=request.change_status,
         )
+
+    def _record_history(self, deployment_id: int) -> None:
+        from backend.app.services.history_service import HistoryService
+
+        try:
+            HistoryService(self._storage).process(deployment_id)
+        except Exception:  # noqa: BLE001 - derived data; logged and retried lazily
+            logger.exception("lifecycle processing failed for deployment %s; it will be retried", deployment_id)
 
     def _assess_collection(
         self,
@@ -440,6 +452,7 @@ class ScanService:
         commit_id: str | None,
         branch: str,
         environment: str,
+        project: str | None = None,
         exposure: str,
         change_status: str,
     ) -> ScanOutcome:
@@ -499,9 +512,14 @@ class ScanService:
             errors=errors,
             commit_id=commit_id,
             branch=branch,
+            project=project,
             assessment_source=source,
             data_origins=data_origins,
         )
+        # 6. Phase 17: classify its findings against history, in a separate
+        #    transaction. Derived data only: a failure here never loses or fails
+        #    the assessment; the analytics endpoints catch up on the next read.
+        self._record_history(deployment.id)
 
         return ScanOutcome(
             deployment_id=deployment.id,

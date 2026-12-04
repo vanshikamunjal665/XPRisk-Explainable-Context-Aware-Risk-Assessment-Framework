@@ -108,7 +108,7 @@ scan-sonarqube ┘                         approval ──┘    check)      mai
 
 | Job | Name in the Checks list | What it does |
 |---|---|---|
-| A `tests` | Tests and comparative-study check | `pip install -r requirements-dev.txt`, `pytest`, `xprisk_comparative.py --check` |
+| A `tests` | Tests and comparative-study check | Starts a PostgreSQL 16 service (pinned by digest, health-checked, bound to `127.0.0.1`), `pip install -r requirements-dev.txt`, confirms PostgreSQL accepts connections, runs `pytest` on SQLite **and** PostgreSQL (`XPRISK_REQUIRE_POSTGRES_TESTS=1` fails the run if the PostgreSQL cases cannot run), then `xprisk_comparative.py --check` |
 | B `scan-*` | Scan: Gitleaks / Trivy / Checkov / SonarQube | Install the pinned scanner, run it through `tools/ci/scan.sh` under a time limit, upload `xprisk-scan-<scanner>` (`status.json`, plus `report.json` if the scan completed) |
 | C `evaluate` | XPRisk evaluation | Download all `xprisk-scan-*` artifacts and run `cli evaluate --data-origin REAL --expect gitleaks,trivy,checkov,sonarqube`; upload `xprisk-assessment` |
 | D `gate` | XPRisk deployment gate | Download the assessment and run `cli gate --expect-commit $GITHUB_SHA --warning-ok` |
@@ -172,6 +172,15 @@ artifact is an error.
 **Pull requests.** On a PR the gate, the approval and the verdict all run. The
 deployment placeholder does not. Make **XPRisk verdict** a required check, and a
 WARNING PR cannot merge until a reviewer approves the run.
+
+**The deployment condition.** `deploy` runs only when
+`needs.verdict.result == 'success'` on a push to `main`. The condition names the
+verdict's result explicitly. Without a status function GitHub adds an implicit
+`success()` that also looks at `warning-approval`, which is skipped on every
+SAFE run, so a SAFE verdict would never have reached `deploy`. BLOCK and errors
+fail the verdict, so they never reach it either way
+(`tests/test_ci_workflow.py::test_job_graph_deploys_only_after_a_passing_verdict`
+evaluates the workflow's real `if:` expressions for every outcome).
 
 ## 4. GitHub settings the owner must configure
 
@@ -251,6 +260,21 @@ uses it instead. Until then the check fails closed.
 | `XPRISK_EXPOSURE` | variable | `internet-facing` (default) or `internal` |
 | `XPRISK_ENVIRONMENT_READ_TOKEN` | secret, optional | see 4.1, API check |
 
+**No XPRisk API token is needed, and none is configured.** The evaluation job
+runs the API in-process (`python -m backend.app.cli evaluate` without
+`--api-url`). It does not set `APP_ENV`, so the application is in development
+mode and nothing crosses a network. That makes the in-process application
+unauthenticated, which is safe only because it never listens on a port. If you
+change the job to send to a served API with `--api-url`, store that server's
+token as a repository secret named `XPRISK_API_TOKEN` and pass it through
+`env:` only (`XPRISK_API_TOKEN: ${{ secrets.XPRISK_API_TOKEN }}`). The CLI then
+sends it as a bearer header and scrubs it from everything it prints. Make it a
+dedicated named token in the server's `XPRISK_API_TOKENS_FILE`, for example
+`ci` with scopes `read` and `write` (evaluate, then read the result back) and an
+expiry. It then appears by name in the audit log and can be rotated or revoked
+without touching other clients or restarting the API. Never write the value in
+the workflow.
+
 Fork pull requests receive no secrets, so SonarQube is `NOT_CONFIGURED` there,
 which is an error when `XPRISK_REQUIRE_SONARQUBE=true`.
 
@@ -270,7 +294,20 @@ which is an error when `XPRISK_REQUIRE_SONARQUBE=true`.
   python -m backend.app.cli gate --report xprisk-assessment.json   # same checks the gate ran
   ```
 * **Logs:** each scan job prints the scanner version, exit code, stderr tail and
-  recorded status. The gate prints its decision and any coverage notes.
+  recorded status.
+* **Why a gate decided what it did:** the gate prints, and writes to its job
+  Summary, the score derivation (raw risk, normalised base score, context
+  multipliers, thresholds, coverage rule), every scanner's status, origin and
+  finding count, the severity breakdown, raw risk per category, the most
+  influential findings and the recommended action. It also raises one
+  annotation on the check (error for BLOCK, warning for WARNING, notice for
+  SAFE), so the reason shows on the pull request without opening the log.
+  Finding text comes from scanned code and is reduced to single printable lines
+  first, so it cannot inject workflow commands.
+* **The verdict** prints the policy result (decision, assessment id, score,
+  coverage), the gate and approval job results, and whether deployment is
+  allowed. The score, id and coverage are reported only and never affect the
+  verdict.
 * The assessment is stored in a throwaway SQLite database on the runner
   (`$RUNNER_TEMP/xprisk-ci.db`), not in a shared database. The report artifact
   is the durable record.
@@ -291,9 +328,11 @@ which is an error when `XPRISK_REQUIRE_SONARQUBE=true`.
   through environment variables only. A test runs the evaluation step with the
   branch name `feature/$(touch pwned)` and checks that nothing is executed.
 * **No exposed API.** The pipeline never starts the XPRisk API as a server.
-  `--api-url` exists for a deployment behind your own network controls. The API
-  has **no authentication** (`docs/api.md`). `XPRISK_API_TOKEN` is sent as a
-  bearer header for a reverse proxy, and the API itself does not check it.
+  `--api-url` sends the same requests to a running server. When the server was
+  started with `XPRISK_API_TOKEN`, it requires that token as a bearer header
+  and the CLI sends it from the same variable (`docs/api.md`, *Security*). The
+  in-process path presents it too, so setting the variable in a job does not
+  break the gate.
 * **The workflow can be edited by a PR.** See 4.2: code-owner review on the
   workflow and CI scripts is what stops a PR from pointing scanners at an empty
   directory.
@@ -384,18 +423,32 @@ Validated locally (Windows, this repository):
   control policy, exit 126) was recorded as UNAVAILABLE. Coverage became
   PARTIAL, the decision WARNING, and the verdict refused it without approval.
 
+Observed on GitHub (run 47279023590, pull request, 2026-12-04, default `clean`
+targets, `staging` context, SonarQube not configured):
+
+* The `tests` job passed on the Linux runner (the full suite on SQLite; the
+  PostgreSQL service was added afterwards and has not run on GitHub yet).
+* All four scan jobs and the evaluation passed with REAL scanner output. Trivy
+  and Checkov ran live, which also exercised the Docker image build and the
+  Trivy vulnerability database download: coverage could not have been FULL
+  otherwise. The evaluation returned BLOCK, score 100.0, coverage FULL (Gitleaks,
+  Trivy, Checkov; SonarQube allowed to be skipped), as section 7 predicts.
+* The gate failed with exit 20. Its `decision=BLOCK` output reached the verdict
+  job even though the gate job failed, and the verdict failed with exit 20.
+  `warning-approval` and `deploy` were skipped.
+
 **Not been validated** (they need GitHub or tools this machine could not run):
 
-* Any run on GitHub-hosted runners: artifact upload and download, step
-  summaries, job outputs, `needs` results, and concurrency.
+* A SAFE run on `main` reaching `deploy`, a WARNING run waiting for approval,
+  and concurrency on GitHub-hosted runners.
 * The Environment approval pause, a reviewer's approval or rejection, and the
   `verify-environment` call with a real `GITHUB_TOKEN`.
-* Live Trivy and Checkov runs (blocked locally), the Docker image build, the
-  Trivy vulnerability database download, and SonarQube against a real server.
-* The full test suite on Linux, which the `tests` job runs.
+* SonarQube against a real server (not configured in the repository yet).
+* The `tests` job with its PostgreSQL service on GitHub.
 * `actionlint`: the workflow was checked by the structural tests in
   `tests/test_ci_workflow.py`, not by actionlint.
 
-Until a run on GitHub has shown a BLOCK failing the verdict and a WARNING waiting
-for and honouring an approval, treat deployment enforcement as **designed and
-locally tested, not proven on GitHub**.
+BLOCK enforcement has now been shown on GitHub (run 47279023590). Until a run has
+also shown a WARNING waiting for and honouring an approval, and a SAFE run on
+`main` reaching `deploy`, treat those two paths as **designed and locally
+tested, not proven on GitHub**.

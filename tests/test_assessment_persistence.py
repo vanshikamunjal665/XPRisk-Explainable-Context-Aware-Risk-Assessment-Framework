@@ -93,6 +93,8 @@ def _counts(storage: StorageService) -> tuple[int, int, int]:
 # -- B1: the stored record is complete ---------------------------------------------
 
 
+@pytest.mark.fixture
+@pytest.mark.integration
 def test_every_assessment_field_survives_the_round_trip(migrated_storage):
     outcome = _service(migrated_storage).assess(_request())
     live = outcome.assessment
@@ -125,6 +127,8 @@ def test_every_assessment_field_survives_the_round_trip(migrated_storage):
     assert dep.scanner_errors == outcome.errors == []
 
 
+@pytest.mark.fixture
+@pytest.mark.integration
 def test_findings_are_stored_with_their_stable_ids(migrated_storage):
     outcome = _service(migrated_storage).assess(_request())
     stored = migrated_storage.load_assessment(outcome.deployment_id)
@@ -135,6 +139,8 @@ def test_findings_are_stored_with_their_stable_ids(migrated_storage):
     assert all(uid.startswith("xprisk-") for uid in uids)
 
 
+@pytest.mark.fixture
+@pytest.mark.integration
 def test_contributions_are_stored_per_finding_in_engine_order(migrated_storage):
     outcome = _service(migrated_storage).assess(_request())
     stored = migrated_storage.load_assessment(outcome.deployment_id)
@@ -148,6 +154,8 @@ def test_contributions_are_stored_per_finding_in_engine_order(migrated_storage):
     assert {f.finding_uid for f in factors} == {f.finding_uid for f in stored.findings}
 
 
+@pytest.mark.fixture
+@pytest.mark.integration
 def test_the_rebuilt_assessment_equals_the_live_one(migrated_storage):
     outcome = _service(migrated_storage).assess(_request())
     stored = migrated_storage.load_assessment(outcome.deployment_id)
@@ -180,6 +188,8 @@ def _cases():
     }
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 @pytest.mark.parametrize("case", list(_cases()))
 def test_stored_and_live_explanations_agree(migrated_storage, case):
     spec = _cases()[case]
@@ -195,6 +205,8 @@ def test_stored_and_live_explanations_agree(migrated_storage, case):
     assert stored.recommendation().to_dict() == outcome.recommendation.to_dict()
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_the_partial_coverage_case_really_raised_the_decision(migrated_storage):
     spec = _cases()["partial coverage raises the decision"]
     outcome = _service(migrated_storage, scanners=spec["scanners"]).assess(spec["request"])
@@ -207,6 +219,8 @@ def test_the_partial_coverage_case_really_raised_the_decision(migrated_storage):
     assert "raised by incomplete scanner coverage" in stored.explanation().headline
 
 
+@pytest.mark.fixture
+@pytest.mark.integration
 def test_a_stored_explanation_is_immune_to_later_settings_changes(migrated_storage):
     """The settings snapshot, not today's configuration, explains a past score."""
 
@@ -222,6 +236,8 @@ def test_a_stored_explanation_is_immune_to_later_settings_changes(migrated_stora
     assert migrated_storage.load_assessment(outcome.deployment_id).score_decision == outcome.score_decision
 
 
+@pytest.mark.fixture
+@pytest.mark.integration
 def test_the_api_response_matches_the_stored_explanation(migrated_storage):
     client = TestClient(create_app(
         AppSettings(app_name="XPRisk", app_env="test"), scan_service=_service(migrated_storage)))
@@ -240,6 +256,7 @@ def test_the_api_response_matches_the_stored_explanation(migrated_storage):
     assert stored.deployment.coverage == body["coverage"]
 
 
+@pytest.mark.integration
 def test_a_long_label_is_kept_whole(migrated_storage):
     """``factor_name`` is VARCHAR(128); PostgreSQL rejects longer values outright."""
 
@@ -257,10 +274,12 @@ def test_a_long_label_is_kept_whole(migrated_storage):
     assert len(migrated_storage.get_risk_factors(deployment.id)[0].factor_name) == 128
 
 
+@pytest.mark.integration
 def test_a_missing_deployment_loads_as_none(migrated_storage):
     assert migrated_storage.load_assessment(999_999) is None
 
 
+@pytest.mark.integration
 def test_a_pre_sprint_3_row_is_refused_not_invented(migrated_storage):
     legacy = migrated_storage.create_deployment(environment="production", risk_score=80.0, decision="BLOCK")
     with pytest.raises(IncompleteAssessmentRecord, match="record_version is NULL"):
@@ -296,6 +315,8 @@ def fail_on_insert():
         event.remove(model, "before_insert", fn)
 
 
+@pytest.mark.fixture
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("model", "after"),
     [
@@ -322,6 +343,8 @@ def test_a_failed_write_leaves_no_partial_deployment(migrated_storage, fail_on_i
         kept.explanation.to_dict()
 
 
+@pytest.mark.fixture
+@pytest.mark.integration
 def test_a_failure_at_commit_rolls_everything_back(migrated_storage, monkeypatch):
     from sqlalchemy.orm import Session
 
@@ -336,6 +359,8 @@ def test_a_failure_at_commit_rolls_everything_back(migrated_storage, monkeypatch
     assert _counts(migrated_storage) == (0, 0, 0)
 
 
+@pytest.mark.fixture
+@pytest.mark.integration
 def test_the_api_reports_a_failed_write_and_stores_nothing(migrated_storage, fail_on_insert):
     client = TestClient(create_app(
         AppSettings(app_name="XPRisk", app_env="test"), scan_service=_service(migrated_storage)))
@@ -348,12 +373,15 @@ def test_the_api_reports_a_failed_write_and_stores_nothing(migrated_storage, fai
     assert _counts(migrated_storage) == (0, 0, 0)
 
 
+@pytest.mark.fixture
+@pytest.mark.integration
 def test_successful_assessments_commit_all_rows_together(migrated_storage):
     outcome = _service(migrated_storage).assess(_request(("gitleaks", "checkov")))
     assert _counts(migrated_storage) == (1, 26, 26)
     assert outcome.finding_count == 26
 
 
+@pytest.mark.integration
 def test_save_assessment_stores_the_coverage_adjusted_decision(migrated_storage):
     risk = RiskEngine()
     assessment = risk.assess([], risk.context_model.build(

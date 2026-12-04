@@ -86,6 +86,13 @@ KNOWN_SCHEMAS["0003"] = {
     **KNOWN_SCHEMAS["0002"],
     "deployments": KNOWN_SCHEMAS["0002"]["deployments"] | {"assessment_source", "data_origins"},
 }
+#: 0004 adds indexes only, so its columns equal 0003's. Adoption matches columns
+#: and takes the first match (0003); 0004 then creates only the indexes missing.
+KNOWN_SCHEMAS["0004"] = dict(KNOWN_SCHEMAS["0003"])
+KNOWN_SCHEMAS["0005"] = {
+    **KNOWN_SCHEMAS["0004"],
+    "deployments": KNOWN_SCHEMAS["0004"]["deployments"] | {"project"},
+}
 
 
 class SchemaMismatchError(RuntimeError):

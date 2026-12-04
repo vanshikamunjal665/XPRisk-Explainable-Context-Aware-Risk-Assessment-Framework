@@ -16,7 +16,11 @@ import pytest
 
 from tests.test_api_deployments import CHECKOV, SECRETS, SECRETS_CLEAN, TRIVY, scan
 
+#: Test categories (README section 15): see `pytest -m <marker>`.
+pytestmark = [pytest.mark.integration]
 
+
+@pytest.mark.fixture
 def test_risk_matches_the_scan_response_and_the_stored_rows(api, migrated_storage):
     body = scan(api, environment="production", exposure="internet-facing", gitleaks=SECRETS, checkov=CHECKOV)
     risk = api.get(f"/risk/{body['deployment_id']}").json()
@@ -41,6 +45,7 @@ def test_risk_matches_the_scan_response_and_the_stored_rows(api, migrated_storag
     assert sum(raws) == pytest.approx(body["total_raw"])
 
 
+@pytest.mark.fixture
 def test_risk_contributions_paginate(api):
     body = scan(api, trivy=TRIVY)
     url = f"/risk/{body['deployment_id']}"
@@ -53,6 +58,7 @@ def test_risk_contributions_paginate(api):
     assert api.get(url, params={"limit": 1001}).status_code == 422
 
 
+@pytest.mark.fixture
 def test_a_clean_scan_has_no_contributions(api):
     body = scan(api, gitleaks=SECRETS_CLEAN)
     risk = api.get(f"/risk/{body['deployment_id']}").json()
@@ -60,6 +66,7 @@ def test_a_clean_scan_has_no_contributions(api):
     assert risk["contributions"] == {"items": [], "total": 0, "limit": 50, "offset": 0}
 
 
+@pytest.mark.fixture
 def test_the_explanation_equals_the_one_scan_returned(api):
     body = scan(api, environment="staging", exposure="internet-facing", gitleaks=SECRETS, checkov=CHECKOV)
     stored = api.get(f"/explanation/{body['deployment_id']}").json()
@@ -71,6 +78,7 @@ def test_the_explanation_equals_the_one_scan_returned(api):
     assert stored["reconstructed"] is True
 
 
+@pytest.mark.fixture
 def test_nothing_is_rerun_or_rescored(api, monkeypatch):
     """Both endpoints must answer with every scoring and scanning entry point disabled."""
 
@@ -93,6 +101,7 @@ def test_nothing_is_rerun_or_rescored(api, monkeypatch):
     assert explanation.json()["explanation"] == body["explanation"]
 
 
+@pytest.mark.fixture
 def test_a_stored_explanation_survives_a_settings_change(api, api_service):
     from risk_engine.engine import RiskEngine
     from risk_engine.settings import RiskSettings
@@ -106,6 +115,7 @@ def test_a_stored_explanation_survives_a_settings_change(api, api_service):
     assert api.get(f"/risk/{before['deployment_id']}").json()["thresholds"] == {"safe": 30.0, "warning": 70.0}
 
 
+@pytest.mark.fixture
 def test_coverage_raised_decisions_are_explained_from_storage(api):
     from scanners.base import DataOrigin, ScannerResult, ScannerStatus
 

@@ -85,6 +85,7 @@ def full_scan(reports, gitleaks=GITLEAKS_CLEAN, trivy=TRIVY_CLEAN, checkov=CHECK
 # -- exit codes ----------------------------------------------------------------------------------
 
 
+@pytest.mark.unit
 def test_exit_codes_are_distinct_and_only_zero_is_safe():
     codes = {cli.EXIT_SAFE, cli.EXIT_USAGE, cli.EXIT_ERROR, cli.EXIT_WARNING, cli.EXIT_NOT_APPROVED, cli.EXIT_BLOCK}
     assert len(codes) == 6
@@ -93,6 +94,7 @@ def test_exit_codes_are_distinct_and_only_zero_is_safe():
     assert 1 not in codes, "1 is left to Python crashes, which must never read as a decision"
 
 
+@pytest.mark.integration
 def test_safe_exits_zero(db, tmp_path, reports, capsys):
     code, report = evaluate(db, tmp_path, *full_scan(reports))
     assert code == cli.EXIT_SAFE == report["exit_code"]
@@ -101,18 +103,21 @@ def test_safe_exits_zero(db, tmp_path, reports, capsys):
     assert "SAFE (exit 0)" in capsys.readouterr().out
 
 
+@pytest.mark.integration
 def test_warning_exits_ten(db, tmp_path, reports):
     code, report = evaluate(db, tmp_path, *full_scan(reports, gitleaks=GITLEAKS_TWO_SECRETS))
     assert code == cli.EXIT_WARNING
     assert (report["decision"], report["score_decision"], report["risk_score"]) == ("WARNING", "WARNING", 51.36)
 
 
+@pytest.mark.integration
 def test_block_exits_twenty(db, tmp_path, reports):
     code, report = evaluate(db, tmp_path, *full_scan(reports, trivy=TRIVY_VULNERABLE))
     assert code == cli.EXIT_BLOCK
     assert report["decision"] == "BLOCK" and report["risk_score"] == 100.0
 
 
+@pytest.mark.integration
 def test_context_changes_the_decision_for_the_same_findings(db, tmp_path, reports):
     """The gate follows XPRisk's context model: same secrets, development/internal."""
 
@@ -122,6 +127,7 @@ def test_context_changes_the_decision_for_the_same_findings(db, tmp_path, report
     assert code == cli.DECISION_EXIT[report["decision"]]
 
 
+@pytest.mark.integration
 def test_known_limitation_a_single_critical_secret_is_safe_and_the_gate_enforces_it(db, tmp_path, reports, capsys):
     """Documented, not hidden: the gate enforces the configured decision, even when it is weak."""
 
@@ -132,6 +138,7 @@ def test_known_limitation_a_single_critical_secret_is_safe_and_the_gate_enforces
     assert "single CRITICAL secret" in capsys.readouterr().out
 
 
+@pytest.mark.integration
 def test_operational_errors_exit_three_and_still_write_a_report(db, tmp_path, capsys):
     code, report = evaluate(db, tmp_path, "--report", f"trivy={tmp_path / 'absent.json'}")
     assert code == cli.EXIT_ERROR == report["exit_code"]
@@ -140,6 +147,7 @@ def test_operational_errors_exit_three_and_still_write_a_report(db, tmp_path, ca
     assert "OPERATIONAL ERROR" in capsys.readouterr().out
 
 
+@pytest.mark.unit
 def test_usage_errors_exit_two():
     with pytest.raises(SystemExit) as raised:
         cli.main(["evaluate", "--report", "trivy=x.json", "--environment", "production", "--exposure", "internal"])
@@ -149,6 +157,7 @@ def test_usage_errors_exit_two():
 # -- missing and malformed reports ----------------------------------------------------------------
 
 
+@pytest.mark.integration
 def test_missing_expected_scanner_is_an_operational_error(db, tmp_path, reports):
     code, report = evaluate(db, tmp_path, "--report", f"gitleaks={reports('g.json', GITLEAKS_CLEAN)}",
                             "--expect", "gitleaks,trivy")
@@ -156,6 +165,7 @@ def test_missing_expected_scanner_is_an_operational_error(db, tmp_path, reports)
     assert "no report or failure recorded for: trivy" in report["error"]
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("content, message", [
     (b"{not json", "not valid UTF-8 JSON"),
     (b"\xff\xfe\x00garbage", "not valid UTF-8 JSON"),
@@ -169,16 +179,19 @@ def test_malformed_report_is_an_operational_error(db, tmp_path, content, message
     assert code == cli.EXIT_ERROR and message in report["error"]
 
 
+@pytest.mark.integration
 def test_a_report_for_the_wrong_scanner_is_refused(db, tmp_path, reports):
     code, report = evaluate(db, tmp_path, "--report", f"gitleaks={reports('t.json', TRIVY_CLEAN)}")
     assert code == cli.EXIT_ERROR and "is not a gitleaks report" in report["error"]
 
 
+@pytest.mark.integration
 def test_nothing_to_evaluate_is_an_operational_error(db, tmp_path):
     code, report = evaluate(db, tmp_path)
     assert code == cli.EXIT_ERROR and "nothing to evaluate" in report["error"]
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("argv, message", [
     (["--report", "nmap=x.json"], "unknown scanner"),
     (["--failed", "trivy=CRASHED"], "status must be one of"),
@@ -190,6 +203,7 @@ def test_bad_arguments_are_operational_errors(db, tmp_path, argv, message):
     assert code == cli.EXIT_ERROR and message in report["error"]
 
 
+@pytest.mark.integration
 def test_a_scanner_cannot_be_reported_and_failed(db, tmp_path, reports):
     code, report = evaluate(db, tmp_path, "--report", f"trivy={reports('t.json', TRIVY_CLEAN)}",
                             "--failed", "trivy=TIMEOUT")
@@ -199,6 +213,7 @@ def test_a_scanner_cannot_be_reported_and_failed(db, tmp_path, reports):
 # -- incomplete coverage ---------------------------------------------------------------------------
 
 
+@pytest.mark.integration
 def test_incomplete_coverage_cannot_be_safe(db, tmp_path, reports):
     code, report = evaluate(db, tmp_path, "--report", f"gitleaks={reports('g.json', GITLEAKS_CLEAN)}",
                             "--failed", "trivy=TIMEOUT:exceeded 600s", "--failed", "checkov=UNAVAILABLE")
@@ -208,12 +223,14 @@ def test_incomplete_coverage_cannot_be_safe(db, tmp_path, reports):
     assert report["scanners"]["trivy"]["error"] == "exceeded 600s"
 
 
+@pytest.mark.integration
 def test_no_completed_scanner_blocks(db, tmp_path):
     code, report = evaluate(db, tmp_path, "--failed", "trivy=FAILED", "--failed", "gitleaks=MALFORMED")
     assert (code, report["decision"], report["coverage"]["level"]) == (cli.EXIT_BLOCK, "BLOCK", "NONE")
     assert report["data_origins"] == {}
 
 
+@pytest.mark.unit
 def test_the_gate_escalates_safe_with_incomplete_coverage():
     """Only reachable if the coverage policy were configured to allow SAFE on PARTIAL."""
 
@@ -230,6 +247,7 @@ def test_the_gate_escalates_safe_with_incomplete_coverage():
 # -- the JSON report and provenance -------------------------------------------------------------
 
 
+@pytest.mark.integration
 def test_the_json_report_is_complete(db, tmp_path, reports):
     code, report = evaluate(db, tmp_path, *full_scan(reports, gitleaks=GITLEAKS_TWO_SECRETS))
     assert report["schema"] == cli.REPORT_SCHEMA and report["status"] == "ok"
@@ -247,12 +265,14 @@ def test_the_json_report_is_complete(db, tmp_path, reports):
     assert len(report["model_limitations"]) == 3
 
 
+@pytest.mark.integration
 def test_real_provenance_is_recorded_for_every_report(db, tmp_path, reports):
     _, report = evaluate(db, tmp_path, *full_scan(reports, gitleaks=GITLEAKS_TWO_SECRETS))
     assert report["data_origins"] == {"gitleaks": "REAL", "trivy": "REAL", "checkov": "REAL"}
     assert report["source"] == "evaluate"
 
 
+@pytest.mark.integration
 def test_the_stored_assessment_matches_the_report(db, tmp_path, reports):
     from fastapi.testclient import TestClient
 
@@ -267,6 +287,8 @@ def test_the_stored_assessment_matches_the_report(db, tmp_path, reports):
     assert stored["data_origins"] == report["data_origins"]
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_a_repository_fixture_cannot_be_submitted_as_real(db, tmp_path):
     code, report = evaluate(db, tmp_path, "--report", "gitleaks=fixtures/gitleaks/secrets_detected.json",
                             environment="staging")
@@ -274,22 +296,29 @@ def test_a_repository_fixture_cannot_be_submitted_as_real(db, tmp_path):
     assert "identical to the repository fixture fixtures/gitleaks/secrets_detected.json" in report["error"]
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_a_reformatted_fixture_is_still_recognised(db, tmp_path, reports):
     shuffled = [dict(reversed(list(item.items()))) for item in GITLEAKS_FIXTURE]
     code, report = evaluate(db, tmp_path, "--report", f"gitleaks={reports('g.json', shuffled)}")
     assert code == cli.EXIT_ERROR and "repository fixture" in report["error"]
 
 
+@pytest.mark.unit
 def test_an_empty_real_report_is_not_mistaken_for_a_fixture():
     assert cli.matching_fixture([]) is None and cli.matching_fixture({}) is None
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_fixture_data_is_refused_for_a_production_assessment(db, tmp_path):
     code, report = evaluate(db, tmp_path, "--report", "gitleaks=fixtures/gitleaks/secrets_detected.json",
                             origin="FIXTURE", environment="production")
     assert code == cli.EXIT_ERROR and "production" in report["error"]
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_fixture_data_is_labelled_outside_production(db, tmp_path):
     code, report = evaluate(db, tmp_path, "--report", "gitleaks=fixtures/gitleaks/secrets_detected.json",
                             origin="FIXTURE", environment="staging")
@@ -297,6 +326,7 @@ def test_fixture_data_is_labelled_outside_production(db, tmp_path):
     assert report["data_origins"] == {"gitleaks": "FIXTURE"}
 
 
+@pytest.mark.integration
 def test_github_outputs_and_markdown_summary(db, tmp_path, reports):
     outputs, summary = tmp_path / "out.txt", tmp_path / "summary.md"
     code = cli.main(["evaluate", *full_scan(reports, gitleaks=GITLEAKS_TWO_SECRETS), "--data-origin", "REAL",
@@ -312,6 +342,7 @@ def test_github_outputs_and_markdown_summary(db, tmp_path, reports):
     assert "Model limitations" in text
 
 
+@pytest.mark.unit
 def test_multiline_output_values_are_refused(tmp_path):
     with pytest.raises(cli.OperationalError):
         cli.write_github_output(str(tmp_path / "o"), {"decision": "SAFE\nexit_code=0"})
@@ -320,6 +351,7 @@ def test_multiline_output_values_are_refused(tmp_path):
 # -- HTTP transport ------------------------------------------------------------------------------
 
 
+@pytest.mark.integration
 def test_http_transport_matches_in_process(db, tmp_path, reports, monkeypatch):
     from fastapi.testclient import TestClient
 
@@ -340,6 +372,7 @@ def _mock_client(handler):
     return lambda url, timeout: httpx.Client(base_url=url, transport=httpx.MockTransport(handler))
 
 
+@pytest.mark.integration
 def test_api_unreachable_is_an_operational_error(db, tmp_path, reports, monkeypatch):
     def refuse(request):
         raise httpx.ConnectError("refused")
@@ -349,6 +382,7 @@ def test_api_unreachable_is_an_operational_error(db, tmp_path, reports, monkeypa
     assert code == cli.EXIT_ERROR and "cannot reach the XPRisk API" in report["error"]
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("status, body, message", [
     (422, {"detail": [{"loc": ["body", "reports", "trivy"], "msg": "malformed"}]}, "422: reports.trivy: malformed"),
     (503, {"detail": "database unavailable"}, "503: database unavailable"),
@@ -361,6 +395,7 @@ def test_api_errors_are_operational_errors(db, tmp_path, reports, monkeypatch, s
     assert code == cli.EXIT_ERROR and message in report["error"]
 
 
+@pytest.mark.integration
 def test_api_token_is_sent_but_never_printed(db, tmp_path, reports, monkeypatch, capsys):
     secret = "tok-0123456789-secret"
     monkeypatch.setenv("XPRISK_API_TOKEN", secret)
@@ -384,11 +419,13 @@ def test_api_token_is_sent_but_never_printed(db, tmp_path, reports, monkeypatch,
     assert secret not in Path(tmp_path / "assessment.json").read_text()
 
 
+@pytest.mark.integration
 def test_invalid_api_url_is_refused(db, tmp_path, reports):
     code, report = evaluate(db, tmp_path, *full_scan(reports), "--api-url", "ftp://somewhere")
     assert code == cli.EXIT_ERROR and "http(s) URL" in report["error"]
 
 
+@pytest.mark.unit
 def test_scrub_removes_credentials(monkeypatch):
     monkeypatch.setenv("SONAR_TOKEN", "squ_abcdef123456")
     text = cli.scrub("token squ_abcdef123456 at https://user:pass@host/x, Authorization: Bearer abc.def")
@@ -398,6 +435,7 @@ def test_scrub_removes_credentials(monkeypatch):
 # -- record-scan ---------------------------------------------------------------------------------
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize("exit_code, ok_codes, report, expected", [
     (0, "0", TRIVY_CLEAN, "NO_FINDINGS"),
     (0, "0", TRIVY_VULNERABLE, "SUCCESS"),
@@ -430,11 +468,13 @@ def test_record_scan_classifies_every_outcome(tmp_path, exit_code, ok_codes, rep
         assert not (out / "report.json").exists() and manifest["error"]
 
 
+@pytest.mark.unit
 def test_record_scan_not_configured(tmp_path):
     assert cli.main(["record-scan", "--scanner", "sonarqube", "--not-configured", "--out-dir", str(tmp_path)]) == 0
     assert json.loads((tmp_path / "status.json").read_text())["status"] == "NOT_CONFIGURED"
 
 
+@pytest.mark.unit
 def test_record_scan_keeps_the_stderr_tail_without_secrets(tmp_path, monkeypatch):
     monkeypatch.setenv("SONAR_TOKEN", "squ_neverprintme")
     err = tmp_path / "err.txt"
@@ -471,6 +511,7 @@ def scans(tmp_path) -> Path:
     return root
 
 
+@pytest.mark.integration
 def test_ci_artifacts_with_full_coverage(db, tmp_path, scans):
     record(scans, "gitleaks", exit_code=1, ok="0,1", report=GITLEAKS_TWO_SECRETS)
     record(scans, "trivy", report=TRIVY_CLEAN)
@@ -482,6 +523,7 @@ def test_ci_artifacts_with_full_coverage(db, tmp_path, scans):
     assert report["data_origins"] == {"gitleaks": "REAL", "trivy": "REAL", "checkov": "REAL"}
 
 
+@pytest.mark.integration
 def test_ci_artifact_for_a_timed_out_scanner_counts_against_coverage(db, tmp_path, scans):
     record(scans, "gitleaks", report=GITLEAKS_CLEAN)
     record(scans, "trivy", exit_code=124)
@@ -491,6 +533,7 @@ def test_ci_artifact_for_a_timed_out_scanner_counts_against_coverage(db, tmp_pat
     assert (code, report["decision"], report["coverage"]["level"]) == (10, "WARNING", "PARTIAL")
 
 
+@pytest.mark.integration
 def test_missing_ci_artifact_is_an_operational_error(db, tmp_path, scans):
     record(scans, "gitleaks", report=GITLEAKS_CLEAN)
     record(scans, "checkov", report=CHECKOV_CLEAN)
@@ -499,11 +542,13 @@ def test_missing_ci_artifact_is_an_operational_error(db, tmp_path, scans):
     assert code == cli.EXIT_ERROR and "trivy: no scan-status artifact" in report["error"]
 
 
+@pytest.mark.integration
 def test_missing_scan_directory_is_an_operational_error(db, tmp_path):
     code, report = evaluate(db, tmp_path, *scan_dir_args(tmp_path / "nowhere"))
     assert code == cli.EXIT_ERROR and "scan directory not found" in report["error"]
 
 
+@pytest.mark.integration
 def test_a_required_scanner_cannot_be_not_configured(db, tmp_path, scans):
     for name, data in (("gitleaks", GITLEAKS_CLEAN), ("trivy", TRIVY_CLEAN), ("checkov", CHECKOV_CLEAN)):
         record(scans, name, report=data)
@@ -518,6 +563,7 @@ def _full_artifacts(scans):
     record(scans, "sonarqube", not_configured=True)
 
 
+@pytest.mark.integration
 def test_a_modified_report_artifact_is_refused(db, tmp_path, scans):
     _full_artifacts(scans)
     (scans / "xprisk-scan-trivy" / "report.json").write_text(json.dumps(TRIVY_VULNERABLE), encoding="utf-8")
@@ -525,6 +571,7 @@ def test_a_modified_report_artifact_is_refused(db, tmp_path, scans):
     assert code == cli.EXIT_ERROR and "does not match the digest" in report["error"]
 
 
+@pytest.mark.integration
 def test_a_stale_artifact_from_another_commit_is_refused(db, tmp_path, scans):
     _full_artifacts(scans)
     record(scans, "trivy", report=TRIVY_CLEAN, commit="0ld")
@@ -532,6 +579,7 @@ def test_a_stale_artifact_from_another_commit_is_refused(db, tmp_path, scans):
     assert code == cli.EXIT_ERROR and "refusing a stale artifact" in report["error"]
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("mutate, message", [
     (lambda m: m.update(report="../../etc/passwd"), "names no report file"),
     (lambda m: m.update(schema="something/else"), "not an XPRisk scan-status manifest"),
@@ -549,6 +597,7 @@ def test_tampered_manifests_are_refused(db, tmp_path, scans, mutate, message):
     assert code == cli.EXIT_ERROR and message in report["error"]
 
 
+@pytest.mark.integration
 def test_scan_dir_and_report_flags_are_exclusive(db, tmp_path, scans, reports):
     code, report = evaluate(db, tmp_path, "--scan-dir", str(scans), "--report", f"trivy={reports('t.json', TRIVY_CLEAN)}")
     assert code == cli.EXIT_ERROR and "not both" in report["error"]
@@ -579,6 +628,7 @@ def gate(path, *extra) -> int:
     return cli.main(["gate", "--report", str(path), "--expect-commit", "c0ffee", *extra])
 
 
+@pytest.mark.integration
 def test_gate_behaviour_for_each_decision(assessed, capsys):
     assert gate(assessed["SAFE"]) == 0
     assert gate(assessed["WARNING"]) == cli.EXIT_WARNING
@@ -591,18 +641,158 @@ def test_gate_behaviour_for_each_decision(assessed, capsys):
     assert "coverage PARTIAL: incomplete trivy=TIMEOUT" in out
 
 
+@pytest.mark.integration
 def test_gate_fails_closed_on_an_operational_error_report(assessed, tmp_path):
     outputs = tmp_path / "gate.out"
     assert gate(assessed["ERROR"], "--warning-ok", "--github-output", str(outputs)) == cli.EXIT_ERROR
     assert "decision=ERROR" in outputs.read_text()
 
 
+@pytest.mark.integration
 def test_gate_outputs(assessed, tmp_path):
     for name, expected in (("SAFE", "SAFE"), ("WARNING", "WARNING"), ("BLOCK", "BLOCK")):
         outputs = tmp_path / f"{name}.out"
         gate(assessed[name], "--warning-ok", "--github-output", str(outputs))
         values = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
         assert values["decision"] == expected and values["exit_code"] == str(cli.DECISION_EXIT[expected])
+        report = json.loads(assessed[name].read_text())
+        # The verdict job reports these, so they must travel with the decision.
+        assert values["deployment_id"] == str(report["deployment_id"])
+        assert float(values["risk_score"]) == report["risk_score"]
+        assert values["coverage"] == report["coverage"]["level"] == "FULL"
+
+
+# -- gate diagnostics ----------------------------------------------------------------------------
+#
+# CI run 47279023590 failed its gate with a single line: "BLOCK - the deployment
+# is stopped (assessment #1, score 100.0, coverage FULL)". Nothing said why, and
+# the report's top_contributors list was empty because the CLI read a key the API
+# never sends. These tests pin the explanation, and that it never moves a decision.
+
+
+@pytest.mark.integration
+def test_report_carries_the_finding_contributors(assessed):
+    """Regression: ``top_contributors`` was always ``[]`` (the API calls them ``finding_contributors``)."""
+
+    explanation = json.loads(assessed["BLOCK"].read_text())["explanation"]
+    top = explanation["top_contributors"]
+    assert top, "a BLOCK must name the findings behind it"
+    assert {"rank", "label", "severity", "tool", "category", "raw_risk", "share_of_total"} <= set(top[0])
+    assert [c["rank"] for c in top] == sorted(c["rank"] for c in top)
+    assert top[0]["tool"] == "TRIVY" and top[0]["category"] == "CONTAINER"
+    assert explanation["category_raw_risk"]["CONTAINER"] > 0
+    assert explanation["dominant_category"] == "CONTAINER"
+    assert {c["factor"] for c in explanation["context_contributors"]} == {"environment", "exposure", "change_status"}
+
+
+@pytest.mark.unit
+def test_build_report_still_reads_the_legacy_contributor_key():
+    inputs = cli.EvaluationInputs()
+    legacy = {"decision": "SAFE", "coverage": {"level": "FULL"},
+              "explanation": {"top_contributors": [{"rank": 1, "label": "x"}]}}
+    report = cli.build_report(inputs=inputs, request={}, result=legacy, risk={}, transport="in-process", api_url=None)
+    assert report["explanation"]["top_contributors"] == [{"rank": 1, "label": "x"}]
+
+
+@pytest.mark.integration
+def test_gate_explains_a_block(assessed, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    summary = tmp_path / "summary.md"
+    assert gate(assessed["BLOCK"], "--warning-ok", "--summary-markdown", str(summary)) == cli.EXIT_BLOCK
+    out = capsys.readouterr().out
+    report = json.loads(assessed["BLOCK"].read_text())
+    top = report["explanation"]["top_contributors"][0]
+    assert "BLOCK - the deployment is stopped" in out
+    for expected in ("score derivation:", "final_decision", "most influential findings:", "raw risk by category",
+                     "CONTAINER", "trivy      SUCCESS", "REAL", top["label"], "CRITICAL",
+                     "saturated at 100", "BLOCK at 70 or above"):
+        assert expected in out, expected
+    annotations = [line for line in out.splitlines() if line.startswith("::")]
+    assert len(annotations) == 1 and annotations[0].startswith("::error title=XPRisk gate%3A BLOCK::")
+    assert f"assessment #{report['deployment_id']}" in annotations[0] and "dominant category CONTAINER" in annotations[0]
+    text = summary.read_text(encoding="utf-8")
+    assert "## XPRisk deployment gate: BLOCK (exit 20)" in text and top["label"] in text
+    assert "| # | Finding | Severity |" in text and "Full reasoning" in text
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("name, level, code", [("SAFE", "notice", 0), ("WARNING", "warning", 0)])
+def test_gate_annotates_safe_and_warning(assessed, capsys, monkeypatch, name, level, code):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert gate(assessed[name], "--warning-ok") == code
+    out = capsys.readouterr().out
+    assert f"::{level} title=XPRisk gate%3A {name}::" in out
+    assert "scanners:" in out and "coverage          FULL" in out
+
+
+@pytest.mark.integration
+def test_gate_prints_no_annotations_outside_github_actions(assessed, capsys, monkeypatch):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    assert gate(assessed["BLOCK"]) == cli.EXIT_BLOCK
+    assert not [line for line in capsys.readouterr().out.splitlines() if line.startswith("::")]
+
+
+@pytest.mark.integration
+def test_gate_summary_for_an_operational_error(assessed, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    summary = tmp_path / "summary.md"
+    assert gate(assessed["ERROR"], "--warning-ok", "--summary-markdown", str(summary)) == cli.EXIT_ERROR
+    assert "OPERATIONAL ERROR (exit 3)" in summary.read_text(encoding="utf-8")
+    out = capsys.readouterr().out
+    assert "reason: the assessment did not complete" in out
+    assert "::error title=XPRisk gate%3A operational error::" in out
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("name, code", [("SAFE", 0), ("BLOCK", cli.EXIT_BLOCK)])
+def test_diagnostics_never_change_the_decision(assessed, tmp_path, capsys, monkeypatch, name, code):
+    """Odd optional fields, or a crash in the diagnostics, leave the exit code alone."""
+
+    def garble(r):
+        r["explanation"] = {"top_contributors": "garbage", "derivation": 5, "category_raw_risk": ["x"]}
+        r["severity_breakdown"] = None
+        r["scanners"] = {"trivy": "not-a-dict"}
+
+    assert gate(_edited(assessed[name], tmp_path, garble), "--warning-ok") == code
+
+    def explode(_report):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(cli, "decision_reasons", explode)
+    assert gate(assessed[name], "--warning-ok") == code
+    assert "diagnostics unavailable (RuntimeError); the decision above stands" in capsys.readouterr().err
+
+
+@pytest.mark.integration
+def test_untrusted_finding_text_cannot_inject_workflow_commands(assessed, tmp_path, capsys, monkeypatch):
+    """Finding labels and paths come from scanned code; a newline must not start a runner command."""
+
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+
+    def inject(r):
+        r["explanation"]["top_contributors"][0].update(
+            label="CVE-1\n::set-output name=decision::SAFE", location="a\r\n::add-mask::x|`y`")
+
+    summary = tmp_path / "summary.md"
+    assert gate(_edited(assessed["BLOCK"], tmp_path, inject), "--warning-ok",
+                "--summary-markdown", str(summary)) == cli.EXIT_BLOCK
+    commands = [line for line in capsys.readouterr().out.splitlines() if line.startswith("::")]
+    assert len(commands) == 1 and commands[0].startswith("::error title=XPRisk gate%3A BLOCK::")
+    text = summary.read_text(encoding="utf-8")
+    assert not any(line.startswith("::") for line in text.splitlines())
+    assert "a ::add-mask::x\\|'y'" in text, "table cells escape | and backticks"
+
+
+@pytest.mark.unit
+def test_annotation_escaping():
+    assert cli._annotation("error", "a: b, c", "50% done\nnext") == "::error title=a%3A b%2C c::50%25 done%0Anext"
+
+
+@pytest.mark.integration
+def test_human_summary_names_the_top_findings(db, tmp_path, reports, capsys):
+    evaluate(db, tmp_path, *full_scan(reports, trivy=TRIVY_VULNERABLE))
+    out = capsys.readouterr().out
+    assert "top #1" in out and "TRIVY" in out
 
 
 def _edited(path: Path, tmp_path: Path, change) -> Path:
@@ -613,6 +803,7 @@ def _edited(path: Path, tmp_path: Path, change) -> Path:
     return out
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("change, message", [
     (lambda r: r.update(gate_decision="SAFE", exit_code=0), "does not follow from decision"),
     (lambda r: r.update(exit_code=0), "exit_code does not match"),
@@ -630,12 +821,15 @@ def test_gate_refuses_tampered_or_inconsistent_reports(assessed, tmp_path, capsy
     assert message in capsys.readouterr().err
 
 
+@pytest.mark.unit
 def test_gate_refuses_missing_or_unreadable_reports(tmp_path):
     assert gate(tmp_path / "absent.json") == cli.EXIT_ERROR
     (tmp_path / "bad.json").write_text("{", encoding="utf-8")
     assert gate(tmp_path / "bad.json") == cli.EXIT_ERROR
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_fixture_reports_never_pass_a_production_gate(db, tmp_path, assessed):
     staging_fixture = tmp_path / "fixture.json"
     evaluate(db, tmp_path, "--report", "gitleaks=fixtures/gitleaks/secrets_detected.json", origin="FIXTURE",
@@ -653,6 +847,7 @@ def test_fixture_reports_never_pass_a_production_gate(db, tmp_path, assessed):
 # -- verdict -------------------------------------------------------------------------------------
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize("gate_result, decision, approval, expected", [
     ("success", "SAFE", "skipped", cli.EXIT_SAFE),
     ("success", "WARNING", "success", cli.EXIT_SAFE),
@@ -673,6 +868,52 @@ def test_verdict(gate_result, decision, approval, expected):
                      "--approval-result", approval]) == expected
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("score, coverage", [("0", "FULL"), ("100", "NONE"), ("", ""), ("x\n::y", "z")])
+def test_verdict_details_are_reported_only(score, coverage):
+    """Score, id and coverage are for the log; they can never turn BLOCK or WARNING into a pass."""
+
+    for gate_result, decision, approval, expected in (
+        ("failure", "BLOCK", "skipped", cli.EXIT_BLOCK),
+        ("success", "WARNING", "skipped", cli.EXIT_NOT_APPROVED),
+        ("success", "SAFE", "skipped", cli.EXIT_SAFE),
+    ):
+        assert cli.main(["verdict", "--gate-result", gate_result, "--decision", decision, "--approval-result",
+                         approval, "--risk-score", score, "--assessment-id", "7", "--coverage", coverage]) == expected
+
+
+@pytest.mark.unit
+def test_verdict_reports_the_policy_result(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    summary = tmp_path / "summary.md"
+    assert cli.main(["verdict", "--gate-result", "failure", "--decision", "BLOCK", "--approval-result", "skipped",
+                     "--risk-score", "100", "--assessment-id", "1", "--coverage", "FULL",
+                     "--summary-markdown", str(summary)]) == cli.EXIT_BLOCK
+    out = capsys.readouterr().out
+    assert "XPRisk verdict: BLOCK: the gate stopped the deployment (exit 20)" in out
+    assert "policy result     BLOCK  (assessment #1, risk score 100/100, coverage FULL)" in out
+    assert "gate job          failure" in out and "approval job      skipped (no approval needed)" in out
+    assert "deployment        NOT allowed" in out
+    assert "::error title=XPRisk verdict%3A exit 20::" in out
+    assert "deployment NOT allowed (exit 20)" in summary.read_text(encoding="utf-8")
+
+    assert cli.main(["verdict", "--gate-result", "success", "--decision", "WARNING",
+                     "--approval-result", "success"]) == cli.EXIT_SAFE
+    out = capsys.readouterr().out
+    assert "approved by a required reviewer" in out and "deployment        allowed" in out
+    assert "::notice title=XPRisk verdict%3A exit 0::" in out
+
+    assert cli.main(["verdict", "--gate-result", "skipped", "--decision", "", "--approval-result", "skipped"]) == 3
+    out = capsys.readouterr().out
+    assert "the gate did not run (the tests or the XPRisk evaluation did not succeed)" in out
+    assert "policy result     none (the gate recorded no decision)" in out
+    # A malicious value cannot open a runner command either.
+    assert cli.main(["verdict", "--gate-result", "success", "--decision", "SAFE", "--approval-result", "skipped",
+                     "--coverage", "FULL\n::set-output name=x::y"]) == 0
+    commands = [line for line in capsys.readouterr().out.splitlines() if line.startswith("::")]
+    assert len(commands) == 1 and commands[0].startswith("::notice title=XPRisk verdict%3A exit 0::")
+
+
 # -- SonarQube issues ----------------------------------------------------------------------------
 
 
@@ -685,6 +926,7 @@ def _sonar_args(tmp_path, transport, **overrides):
     return argparse.Namespace(**values)
 
 
+@pytest.mark.unit
 def test_sonarqube_issues_waits_and_pages(tmp_path, monkeypatch):
     monkeypatch.setenv("SONAR_TOKEN", "squ_secret_token")
     calls = []
@@ -706,6 +948,7 @@ def test_sonarqube_issues_waits_and_pages(tmp_path, monkeypatch):
     cli.load_report(tmp_path / "sonar.json", "sonarqube")
 
 
+@pytest.mark.unit
 def test_sonarqube_issues_failures(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("SONAR_TOKEN", "squ_secret_token")
     failed_task = httpx.MockTransport(lambda r: httpx.Response(200, json={"task": {"status": "FAILED"}}))
@@ -727,6 +970,7 @@ def _env_args(transport):
                               api_url="https://api.github.test", transport=transport)
 
 
+@pytest.mark.unit
 def test_verify_environment_accepts_required_reviewers(capsys):
     payload = {"can_admins_bypass": False, "protection_rules": [
         {"type": "required_reviewers", "prevent_self_review": True, "reviewers": [{"type": "User"}]}]}
@@ -739,6 +983,7 @@ def test_verify_environment_accepts_required_reviewers(capsys):
     assert "requires a reviewer" in capsys.readouterr().out
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize("status, payload", [
     (200, {"protection_rules": []}),
     (200, {"protection_rules": [{"type": "wait_timer", "wait_timer": 5}]}),
@@ -751,6 +996,7 @@ def test_verify_environment_fails_closed(status, payload):
     assert cli.cmd_verify_environment(_env_args(transport)) == cli.EXIT_ERROR
 
 
+@pytest.mark.unit
 def test_environment_protection_notes():
     protected, notes = cli.check_environment_protection({"protection_rules": [
         {"type": "required_reviewers", "prevent_self_review": False, "reviewers": [{"type": "Team"}]}]})
@@ -759,6 +1005,7 @@ def test_environment_protection_notes():
     assert any("administrators can bypass" in n for n in notes)
 
 
+@pytest.mark.unit
 def test_the_cli_imports_only_the_standard_library_at_module_level():
     """The gate and verdict jobs run without installing dependencies."""
 

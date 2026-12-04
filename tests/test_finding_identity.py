@@ -79,6 +79,9 @@ def _duplicates(findings) -> dict[str, int]:
 # -- uniqueness against every fixture -----------------------------------------
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 @pytest.mark.parametrize(("scanner", "path"), list(ALL_FIXTURES), ids=[p for _, p in ALL_FIXTURES])
 def test_every_fixture_yields_unique_ids(scanner, path):
     findings = _normalize({scanner: path})
@@ -88,6 +91,9 @@ def test_every_fixture_yields_unique_ids(scanner, path):
     assert not _duplicates(findings), f"{path}: colliding ids {_duplicates(findings)}"
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_the_677_finding_real_run_set_has_677_distinct_ids():
     findings = _normalize(REAL_RUN)
 
@@ -96,6 +102,8 @@ def test_the_677_finding_real_run_set_has_677_distinct_ids():
     assert Counter(f.tool for f in findings) == {"GITLEAKS": 2, "TRIVY": 651, "CHECKOV": 24}
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
 def test_all_fixtures_together_have_unique_ids():
     """No id collides across scanners either."""
 
@@ -104,6 +112,9 @@ def test_all_fixtures_together_have_unique_ids():
     assert not _duplicates(findings)
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_the_v1_trivy_collision_is_gone():
     """The concrete case: one CVE, one image, many packages."""
 
@@ -120,6 +131,9 @@ def test_the_v1_trivy_collision_is_gone():
     assert sum(len(ids) for ids in by_cve.values()) == 651
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_the_engine_keeps_one_contribution_per_finding():
     findings = _normalize(REAL_RUN)
     from risk_engine.context import ChangeStatus, Environment, Exposure
@@ -133,6 +147,9 @@ def test_the_engine_keeps_one_contribution_per_finding():
 # -- reproducibility ------------------------------------------------------------
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_ids_are_identical_across_repeated_scans():
     first = _normalize(REAL_RUN, now=datetime(2026, 1, 1, tzinfo=timezone.utc))
     second = _normalize(REAL_RUN, now=datetime(2030, 6, 30, 12, tzinfo=timezone.utc))
@@ -141,12 +158,16 @@ def test_ids_are_identical_across_repeated_scans():
     assert {f.timestamp for f in first}.isdisjoint({f.timestamp for f in second})
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_ids_do_not_depend_on_report_order():
     findings = _normalize(REAL_RUN)
     shuffled = list(reversed(findings))
     assert sorted(f.id for f in findings) == sorted(f.id for f in shuffled)
 
 
+@pytest.mark.unit
 def test_a_known_finding_keeps_a_pinned_id():
     """A change to the id scheme must be deliberate: bump FINDING_ID_SCHEME and this value."""
 
@@ -187,6 +208,7 @@ BASE_SONAR = SonarQubeFinding(
 )
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize(
     ("normalize", "base", "changes"),
     [
@@ -211,6 +233,7 @@ def test_volatile_attributes_do_not_change_the_id(normalize, base, changes):
 # -- genuinely different findings stay distinct -----------------------------------
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize(
     ("normalize", "base", "field", "value"),
     [
@@ -239,12 +262,14 @@ def test_identity_fields_distinguish_findings(normalize, base, field, value):
     assert normalize(replace(base, **{field: value})).id != normalize(base).id
 
 
+@pytest.mark.unit
 def test_tools_never_share_an_id_for_the_same_values():
     assert _make_id("SONARQUBE", rule="r", component="c", line=1, message=None) != _make_id(
         "CHECKOV", check="r", file="c", start_line=1
     )
 
 
+@pytest.mark.unit
 def test_delimiters_inside_values_cannot_cause_a_collision():
     """v1 joined fields with '|', so 'a|b' + 'c' equalled 'a' + 'b|c'."""
 
@@ -253,15 +278,18 @@ def test_delimiters_inside_values_cannot_cause_a_collision():
     assert a != b
 
 
+@pytest.mark.unit
 def test_missing_and_empty_values_are_distinct():
     assert _make_id("SONARQUBE", rule="r", component=None) != _make_id("SONARQUBE", rule="r", component="")
 
 
+@pytest.mark.unit
 def test_an_unknown_identity_field_is_rejected():
     with pytest.raises(ValueError, match="unknown identity fields"):
         _make_id("TRIVY", vulnerability="CVE-1", timestamp="now")
 
 
+@pytest.mark.unit
 def test_every_scanner_declares_its_identity_fields():
     assert set(FINDING_IDENTITY_FIELDS) == {"GITLEAKS", "TRIVY", "CHECKOV", "SONARQUBE"}
     volatile = {"timestamp", "date", "author", "description", "severity", "fixed_version", "title"}
@@ -269,6 +297,7 @@ def test_every_scanner_declares_its_identity_fields():
         assert not volatile.intersection(fields), tool
 
 
+@pytest.mark.unit
 def test_new_identity_inputs_are_preserved_in_metadata():
     trivy = normalize_trivy(replace(BASE_TRIVY, package_path="app/vendor.jar"))
     gitleaks = normalize_gitleaks(BASE_GITLEAKS)

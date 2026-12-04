@@ -34,6 +34,9 @@ from app.config import (  # noqa: E402
     reset_settings_cache,
 )
 
+#: Test categories (README section 15): see `pytest -m <marker>`.
+pytestmark = [pytest.mark.unit]
+
 #: The values declared in ``.env.example``. These are the contract; the test
 #: asserts the shipped defaults still match it.
 ENV_EXAMPLE_CONTRACT = {

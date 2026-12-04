@@ -53,6 +53,7 @@ def _cell(report: dict, finding_set: str, context: str, policy: str) -> dict:
 # -- context isolation --------------------------------------------------------
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize("policy_key", ["S", "C", "G"])
 def test_context_neutral_policies_ignore_every_context(policy_key):
     """Same findings, all 12 contexts, one score and one decision."""
@@ -63,12 +64,14 @@ def test_context_neutral_policies_ignore_every_context(policy_key):
         assert len(results) == 1, f"{policy_key} varies with context on {name!r}: {results}"
 
 
+@pytest.mark.unit
 def test_c_scores_are_identical_across_report_contexts(report):
     for name in report["finding_sets"]:
         scores = {_cell(report, name, c, "C")["risk_score"] for c in report["contexts"]}
         assert len(scores) == 1, name
 
 
+@pytest.mark.unit
 def test_x_responds_to_context(report):
     """X rises from development to production for every non-saturated set."""
 
@@ -82,6 +85,7 @@ def test_x_responds_to_context(report):
     assert responsive >= 7
 
 
+@pytest.mark.unit
 def test_x_equals_c_in_the_neutral_context():
     """C -> X adds context and nothing else."""
 
@@ -91,6 +95,7 @@ def test_x_equals_c_in_the_neutral_context():
         assert x.evaluate(findings, neutral) == c.evaluate(findings, neutral), name
 
 
+@pytest.mark.unit
 def test_x_is_the_production_engine():
     """X must score exactly what the API and dashboard score."""
 
@@ -104,6 +109,7 @@ def test_x_is_the_production_engine():
             assert got.decision is expected.decision
 
 
+@pytest.mark.unit
 def test_s_differs_from_c_only_by_category():
     assert study.SEVERITY_ONLY_SETTINGS.category_multipliers != DEFAULT_RISK_SETTINGS.category_multipliers
     assert set(study.SEVERITY_ONLY_SETTINGS.category_multipliers.values()) == {1.0}
@@ -113,6 +119,7 @@ def test_s_differs_from_c_only_by_category():
     assert study.CONTEXT_NEUTRAL_SETTINGS.category_multipliers == DEFAULT_RISK_SETTINGS.category_multipliers
 
 
+@pytest.mark.unit
 def test_baselines_keep_the_production_curve_and_thresholds():
     """Only the layer under study may differ, or the comparison is confounded."""
 
@@ -126,6 +133,7 @@ def test_baselines_keep_the_production_curve_and_thresholds():
 # -- the severity gate --------------------------------------------------------
 
 
+@pytest.mark.unit
 def test_severity_gate_blocks_exactly_the_sets_with_a_critical(report):
     for name, findings in study.finding_sets().items():
         has_critical = any(f.severity is Severity.CRITICAL for f in findings)
@@ -136,6 +144,7 @@ def test_severity_gate_blocks_exactly_the_sets_with_a_critical(report):
             assert cell["risk_score"] is None
 
 
+@pytest.mark.unit
 def test_severity_gate_blocks_a_single_critical_the_scores_pass(report):
     """The headline difference between G and the score policies, pinned."""
 
@@ -148,6 +157,7 @@ def test_severity_gate_blocks_a_single_critical_the_scores_pass(report):
 # -- distinctness -------------------------------------------------------------
 
 
+@pytest.mark.unit
 def test_policies_are_distinct_objects_with_distinct_results(report):
     keys = [p.key for p in study.POLICIES]
     assert keys == ["S", "C", "X", "G"]
@@ -162,6 +172,7 @@ def test_policies_are_distinct_objects_with_distinct_results(report):
         assert differing, f"{a} and {b} produce identical rows"
 
 
+@pytest.mark.unit
 def test_c_and_x_are_no_longer_identical(report):
     """The original defect: 32/32 identical C-vs-X rows."""
 
@@ -172,10 +183,12 @@ def test_c_and_x_are_no_longer_identical(report):
 # -- reproducibility ------------------------------------------------------------
 
 
+@pytest.mark.unit
 def test_the_study_is_deterministic():
     assert study.serialize(study.run_study()) == study.serialize(study.run_study())
 
 
+@pytest.mark.unit
 def test_the_committed_report_matches_a_fresh_run():
     """If this fails, re-run ``python xprisk_comparative.py`` and update §9."""
 
@@ -183,18 +196,21 @@ def test_the_committed_report_matches_a_fresh_run():
     assert study.main(["--check", "--output", str(COMMITTED)]) == 0
 
 
+@pytest.mark.unit
 def test_the_report_is_written_with_lf_line_endings(tmp_path):
     out = tmp_path / "report.json"
     study.write_report(study.run_study(), out)
     assert b"\r\n" not in out.read_bytes()
 
 
+@pytest.mark.unit
 def test_check_mode_detects_a_stale_report(tmp_path):
     stale = tmp_path / "stale.json"
     stale.write_text("[]\n", encoding="utf-8")
     assert study.main(["--check", "--output", str(stale)]) == 1
 
 
+@pytest.mark.unit
 def test_main_writes_where_it_is_told(tmp_path, capsys):
     out = tmp_path / "out.json"
     assert study.main(["--output", str(out)]) == 0
@@ -204,6 +220,8 @@ def test_main_writes_where_it_is_told(tmp_path, capsys):
 # -- no fabricated baselines --------------------------------------------------
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
 def test_the_cvss_baseline_is_reported_unavailable_not_invented(report):
     assert study.cvss_data_available() is False
     assert "V" not in {p["key"] for p in report["policies"]}
@@ -214,6 +232,7 @@ def test_the_cvss_baseline_is_reported_unavailable_not_invented(report):
 # -- the report does not contradict itself ----------------------------------
 
 
+@pytest.mark.unit
 def test_policy_flags_match_observed_behaviour(report):
     """A policy declared context-neutral must actually be, and vice versa."""
 
@@ -226,6 +245,7 @@ def test_policy_flags_match_observed_behaviour(report):
             assert varies == [] and decision_varies == [], policy["key"]
 
 
+@pytest.mark.unit
 def test_metrics_are_consistent_with_rows(report):
     rows, metrics = report["rows"], report["metrics"]
     assert len(rows) == len(report["finding_sets"]) * len(report["contexts"]) * len(report["policies"])
@@ -256,6 +276,7 @@ def _fmt(cell: dict) -> str:
     return f"{score} {cell['decision']}"
 
 
+@pytest.mark.unit
 def test_every_scenario_row_in_section_9_matches_the_report(report):
     section = _section_9()
     checked = 0
@@ -268,6 +289,7 @@ def test_every_scenario_row_in_section_9_matches_the_report(report):
     assert checked == len(report["finding_sets"]) * len(report["contexts"])
 
 
+@pytest.mark.unit
 def test_the_metrics_tables_in_section_9_match_the_report(report):
     section = _section_9()
     n = len(report["finding_sets"])
@@ -287,6 +309,7 @@ def test_the_metrics_tables_in_section_9_match_the_report(report):
     assert f"{xc['decision_rows']} of {xc['total']} decisions" in prose
 
 
+@pytest.mark.unit
 def test_section_9_does_not_claim_context_awareness_is_better():
     """The results do not support it, so the document must not say it."""
 
@@ -296,6 +319,7 @@ def test_section_9_does_not_claim_context_awareness_is_better():
         assert claim not in section, claim
 
 
+@pytest.mark.unit
 def test_the_old_contradictory_claim_is_gone():
     section = _section_9()
     assert "C | development/internal | 81.4 | 45.2 | 1.80x" not in section

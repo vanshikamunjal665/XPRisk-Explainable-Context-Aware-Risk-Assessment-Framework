@@ -87,6 +87,28 @@ jobs:
     name: Tests and comparative-study check
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # PostgreSQL 16 for the database-backed cases (tests/conftest.py). Each test
+    # creates and drops its own `xprisk_test_<random>` database, so cases never
+    # share state; the SQLite cases run alongside, unchanged. The container is
+    # throwaway, reachable only from this runner (bound to 127.0.0.1), and uses
+    # trust authentication, so no credential is stored in the workflow.
+    services:
+      postgres:
+        image: postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        # Steps start only after the container reports healthy.
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      XPRISK_TEST_POSTGRES_URL: postgresql://postgres@127.0.0.1:5432/postgres
+      # A missing URL fails the PostgreSQL cases instead of skipping them.
+      XPRISK_REQUIRE_POSTGRES_TESTS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,7 +123,23 @@ jobs:
             dashboard/requirements.txt
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
-      - name: Run the test suite
+      - name: Confirm PostgreSQL accepts connections
+        timeout-minutes: 2
+        run: |
+          python - <<'EOF'
+          import os, time
+          import psycopg2
+          for attempt in range(30):
+              try:
+                  with psycopg2.connect(os.environ["XPRISK_TEST_POSTGRES_URL"], connect_timeout=3) as conn:
+                      print("PostgreSQL ready:", conn.server_version)
+                      break
+              except psycopg2.OperationalError:
+                  time.sleep(2)
+          else:
+              raise SystemExit("PostgreSQL did not accept connections; the database tests cannot run")
+          EOF
+      - name: Run the test suite (SQLite and PostgreSQL)
         run: python -m pytest -q -p no:cacheprovider
       - name: Verify the comparative study reproduces
         run: python xprisk_comparative.py --check
@@ -402,8 +440,13 @@ jobs:
     needs: [tests, evaluate]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Outputs are written before the step exits, so they reach the verdict job
+    # even when a BLOCK (exit 20) fails this job.
     outputs:
       decision: ${{ steps.gate.outputs.decision }}
+      risk_score: ${{ steps.gate.outputs.risk_score }}
+      deployment_id: ${{ steps.gate.outputs.deployment_id }}
+      coverage: ${{ steps.gate.outputs.coverage }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -420,6 +463,8 @@ jobs:
       # dependencies installed): REAL data only, consistent decision, this commit.
       # SAFE -> exit 0. WARNING -> exit 0 here, approval is the next job.
       # BLOCK -> exit 20, which fails this job and the workflow.
+      # The log and the job Summary list the score derivation, scanner statuses,
+      # severity and category breakdown and the most influential findings.
       - name: Enforce the XPRisk decision
         id: gate
         run: |
@@ -427,7 +472,8 @@ jobs:
             --report assessment/xprisk-assessment.json \
             --expect-commit "$GITHUB_SHA" \
             --warning-ok \
-            --github-output "$GITHUB_OUTPUT"
+            --github-output "$GITHUB_OUTPUT" \
+            --summary-markdown "$GITHUB_STEP_SUMMARY"
 
   warning-approval:
     name: XPRisk WARNING approval
@@ -479,16 +525,31 @@ jobs:
           GATE_RESULT: ${{ needs.gate.result }}
           DECISION: ${{ needs.gate.outputs.decision }}
           APPROVAL_RESULT: ${{ needs.warning-approval.result }}
+          # Reported only: the verdict is decided by the three values above.
+          RISK_SCORE: ${{ needs.gate.outputs.risk_score }}
+          ASSESSMENT_ID: ${{ needs.gate.outputs.deployment_id }}
+          COVERAGE: ${{ needs.gate.outputs.coverage }}
         run: |
           python -m backend.app.cli verdict \
             --gate-result "$GATE_RESULT" \
             --decision "$DECISION" \
-            --approval-result "$APPROVAL_RESULT"
+            --approval-result "$APPROVAL_RESULT" \
+            --risk-score "$RISK_SCORE" \
+            --assessment-id "$ASSESSMENT_ID" \
+            --coverage "$COVERAGE" \
+            --summary-markdown "$GITHUB_STEP_SUMMARY"
 
   deploy:
     name: Deploy (placeholder, no target yet)
     needs: verdict
-    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    # Runs only when the verdict job itself succeeded, which it does only for
+    # SAFE, or WARNING approved by a required reviewer. Never on BLOCK or error.
+    #
+    # The condition names `needs.verdict.result` explicitly. Without a status
+    # function GitHub adds an implicit `success()`, which also looks at
+    # `warning-approval`; that job is skipped on every SAFE run, so a SAFE
+    # verdict on main would never have reached this job.
+    if: ${{ !cancelled() && needs.verdict.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

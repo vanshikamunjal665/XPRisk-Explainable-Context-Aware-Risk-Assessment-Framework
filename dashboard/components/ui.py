@@ -104,6 +104,15 @@ def show_api_error(exc: ApiError, *, base_url: str, what: str = "data") -> None:
     elif exc.status_code == 503:
         st.error(f"**The API is running but its database is unavailable or not migrated.** ({exc.detail})")
         st.caption(f"Create or upgrade the schema with `{MIGRATE_DB}`, then reload.")
+    elif exc.status_code == 401:
+        # The detail is the API's fixed message plus our hint; it never contains the token.
+        st.error(f"**The XPRisk API requires a token.** Could not load {what}.")
+        st.caption("Set `XPRISK_API_TOKEN` to the token the API was started with, then restart the dashboard. "
+                   "The value is read from the environment only and is never shown here.")
+    elif exc.status_code == 429:
+        st.error("**Too many failed authentication attempts from this dashboard.** The API is refusing "
+                 "requests for a short while.")
+        st.caption("Check that `XPRISK_API_TOKEN` holds a valid, unexpired token, then retry in a minute.")
     elif exc.status_code == 404:
         st.warning(f"Not found: {exc.detail}.")
     elif exc.status_code == 409:

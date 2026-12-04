@@ -125,6 +125,14 @@ is not "missing logic":
 | `explanation_service` | **absent** | Explainability is a package; no wrapper |
 | `scan_service` | exists | Built in Phase 12 |
 
+Two further services were added in Phase 17 outside that design table:
+`history_service` (compatibility rules and the finding-lifecycle writes) and
+`analytics_service` (aggregate reads for `/analytics`). The lifecycle tables are
+**derived** from the immutable assessment rows and written in their own
+transaction after an assessment is saved, so a lifecycle failure can never lose
+or fail an assessment; analytics reads catch up on anything unprocessed. Rules
+and storage: [`historical-analytics.md`](historical-analytics.md).
+
 So the gap is a **naming and indirection** gap, not missing logic. Three of the
 four "planned" services already do their jobs as packages, and `scan_service`
 calls them directly. What is missing is a thin wrapper per concern so that a
@@ -230,6 +238,7 @@ asserted in the direction that fails if it regresses.
 
 - [`risk-model.md`](risk-model.md) — the research core this architecture carries
 - [`api.md`](api.md) — the HTTP surface
+- [`historical-analytics.md`](historical-analytics.md) — the finding lifecycle (Phase 17)
 - [`ci-cd.md`](ci-cd.md) — the CLI, the GitHub Actions pipeline and the deployment gate
 - README §4 — the same architecture, abbreviated
 - README §18 — what is built, what is planned, and what was never verified

@@ -17,6 +17,9 @@ from sqlalchemy import event, func, select
 from backend.app.models import Deployment, Finding, RiskFactor
 from tests.test_api_deployments import CHECKOV, SECRETS, scan
 
+#: Test categories (README section 15): see `pytest -m <marker>`.
+pytestmark = [pytest.mark.integration]
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -42,6 +45,7 @@ def counts(storage):
 # -- the happy path ------------------------------------------------------------------
 
 
+@pytest.mark.fixture
 def test_a_real_report_is_scored_persisted_and_labelled(api, migrated_storage):
     body = evaluate(api, gitleaks=("REAL", report(SECRETS)))
 
@@ -58,6 +62,7 @@ def test_a_real_report_is_scored_persisted_and_labelled(api, migrated_storage):
     assert counts(migrated_storage) == (1, 2, 2)
 
 
+@pytest.mark.fixture
 def test_fixture_data_is_labelled_fixture(api):
     body = evaluate(api, checkov=("FIXTURE", report(CHECKOV)))
     assert body["data_origins"] == {"checkov": "FIXTURE"}
@@ -65,6 +70,7 @@ def test_fixture_data_is_labelled_fixture(api):
     assert {f["metadata"]["data_origin"] for f in findings} == {"FIXTURE"}
 
 
+@pytest.mark.fixture
 def test_evaluate_and_scan_agree_on_the_same_report(api):
     """Same parser, normalizer, engine and coverage: only the provenance differs."""
 
@@ -85,6 +91,7 @@ def test_evaluate_and_scan_agree_on_the_same_report(api):
     assert scanned_ids == evaluated_ids, "stable finding ids do not depend on how a report arrived"
 
 
+@pytest.mark.fixture
 def test_an_evaluated_assessment_is_reconstructible(api):
     body = evaluate(api, gitleaks=("REAL", report(SECRETS)))
     stored = api.get(f"/explanation/{body['deployment_id']}").json()
@@ -99,6 +106,7 @@ def test_a_clean_report_is_no_findings_and_safe(api):
     assert body["finding_count"] == 0 and body["decision"] == "SAFE"
 
 
+@pytest.mark.fixture
 def test_no_scanner_is_executed_and_no_file_is_read(api, monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("evaluate must not run a scanner or read a file")
@@ -165,6 +173,7 @@ def test_a_malformed_report_is_rejected_and_nothing_is_stored(api, migrated_stor
     assert counts(migrated_storage) == (0, 0, 0)
 
 
+@pytest.mark.fixture
 def test_one_malformed_report_rejects_the_whole_request(api, migrated_storage):
     response = api.post("/risk/evaluate", json={"reports": {
         "gitleaks": {"data_origin": "REAL", "report": report(SECRETS)},
@@ -203,7 +212,9 @@ def test_evaluate_is_allowed_in_production(migrated_storage, migrated_url):
     from backend.app.config import AppSettings
     from backend.app.main import create_app
 
-    client = TestClient(create_app(AppSettings(app_name="XPRisk", app_env="production", database_url=migrated_url)))
+    client = TestClient(create_app(AppSettings(app_name="XPRisk", app_env="production", database_url=migrated_url,
+                                               xprisk_api_token="prod-test-token")),
+                        headers={"Authorization": "Bearer prod-test-token"})
     response = client.post("/risk/evaluate", json={"reports": {"gitleaks": {"data_origin": "REAL", "report": []}}})
     assert response.status_code == 201, response.text
     client.app.state.storage._sf.kw["bind"].dispose()
@@ -212,6 +223,7 @@ def test_evaluate_is_allowed_in_production(migrated_storage, migrated_url):
 # -- atomicity (Sprint 3 regression) ---------------------------------------------------------
 
 
+@pytest.mark.fixture
 def test_a_failed_write_stores_nothing_and_is_a_sanitised_500(api_service, migrated_storage, migrated_url):
     from backend.app.config import AppSettings
     from backend.app.main import create_app

@@ -19,6 +19,7 @@ VIEWS = {
     "findings": "Findings Explorer",
     "risk": "Risk Analysis",
     "explain": "Explainability",
+    "analytics": "Historical Analytics",
     "assess": "New Assessment",
 }
 SLUG_BY_VIEW = {label: slug for slug, label in VIEWS.items()}
@@ -34,10 +35,15 @@ def init_from_query_params() -> None:
         return
     st.session_state["_initialised"] = True
     params = st.query_params
-    view = VIEWS.get(params.get("view", ""), None)
+    view_value = params.get("view", "")
+    if isinstance(view_value, (list, tuple)):
+        view_value = view_value[0] if view_value else ""
+    view = VIEWS.get(view_value, None)
     if view:
         st.session_state[NAV_KEY] = view
     raw = params.get("deployment")
+    if isinstance(raw, (list, tuple)):
+        raw = raw[0] if raw else None
     if raw and raw.isdigit() and int(raw) > 0:
         st.session_state[DEPLOYMENT_KEY] = int(raw)
 
@@ -46,8 +52,18 @@ def sync_query_params() -> None:
     params = {"view": SLUG_BY_VIEW.get(st.session_state.get(NAV_KEY, ""), "overview")}
     if st.session_state.get(DEPLOYMENT_KEY):
         params["deployment"] = str(st.session_state[DEPLOYMENT_KEY])
-    if dict(st.query_params) != params:
-        st.query_params.from_dict(params)
+    current = {}
+    for key, value in dict(st.query_params).items():
+        if isinstance(value, (list, tuple)):
+            current[key] = value[0] if value else None
+        else:
+            current[key] = value
+    if current != params:
+        for key in ("view", "deployment"):
+            if key in st.query_params:
+                del st.query_params[key]
+        for key, value in params.items():
+            st.query_params[key] = value
 
 
 def selected_deployment() -> int | None:

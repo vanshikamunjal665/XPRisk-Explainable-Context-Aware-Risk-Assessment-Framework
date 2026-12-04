@@ -10,6 +10,9 @@ Configuration
 ``XPRISK_API_URL`` sets the base URL; the default is the local development
 server, ``http://127.0.0.1:8000`` (``uvicorn backend.app.main:app --port 8000``).
 ``XPRISK_API_TIMEOUT`` sets the per-request timeout in seconds (default 15).
+``XPRISK_API_TOKEN``, when set, is sent as ``Authorization: Bearer <token>``; an
+API started with a token answers 401 to every other request except ``/health``.
+The token is read from the environment only and is never shown on screen.
 
 Errors
 ------
@@ -32,6 +35,7 @@ import httpx
 DEFAULT_API_URL = "http://127.0.0.1:8000"
 API_URL_ENV = "XPRISK_API_URL"
 API_TIMEOUT_ENV = "XPRISK_API_TIMEOUT"
+API_TOKEN_ENV = "XPRISK_API_TOKEN"
 DEFAULT_TIMEOUT = 15.0
 
 
@@ -63,6 +67,14 @@ def configured_timeout() -> float:
     except ValueError:
         return DEFAULT_TIMEOUT
     return value if value > 0 else DEFAULT_TIMEOUT
+
+
+def request_headers() -> dict[str, str]:
+    headers = {"Accept": "application/json", "User-Agent": "xprisk-dashboard"}
+    token = (os.environ.get(API_TOKEN_ENV) or "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
 
 
 def validate_base_url(url: str) -> str:
@@ -98,7 +110,7 @@ def _clean(params: dict[str, Any]) -> dict[str, Any]:
 
 
 class XPRiskClient:
-    """Thin, typed-by-convention wrapper over the nine API endpoints.
+    """Thin, typed-by-convention wrapper over the API endpoints the dashboard uses.
 
     ``http`` may be any ``httpx.Client`` (including FastAPI's ``TestClient``), in
     which case ``base_url`` is informational only. Tests use that to talk to an
@@ -116,7 +128,7 @@ class XPRiskClient:
         self._http = http or httpx.Client(
             base_url=self.base_url,
             timeout=timeout or configured_timeout(),
-            headers={"Accept": "application/json", "User-Agent": "xprisk-dashboard"},
+            headers=request_headers(),
         )
 
     # -- transport ---------------------------------------------------------------
@@ -138,6 +150,8 @@ class XPRiskClient:
 
         if response.status_code >= 400:
             detail = _flatten_detail(payload) if payload is not None else (response.text[:300] or response.reason_phrase)
+            if response.status_code == 401:
+                detail = f"{detail}: start the dashboard with {API_TOKEN_ENV} set to the API's token"
             raise ApiError(detail, status_code=response.status_code)
         if payload is None:
             raise ApiError(f"{method} {path} returned a non-JSON response", status_code=response.status_code)
@@ -202,6 +216,48 @@ class XPRiskClient:
         limit: int = 500,
     ) -> dict:
         return self._get("/trends", environment=environment, branch=branch, since=since, until=until, limit=limit)
+
+    # -- historical analytics (Phase 17) -------------------------------------------
+
+    def analytics_overview(self, *, project: str | None = None, branch: str | None = None,
+                           environment: str | None = None, source: str | None = None) -> dict:
+        return self._get("/analytics/overview", project=project, branch=branch, environment=environment,
+                         source=source)
+
+    def analytics_lifecycle(self, *, state: str | None = None, tool: str | None = None,
+                            severity: str | None = None, category: str | None = None,
+                            data_origin: str | None = None, project: str | None = None,
+                            branch: str | None = None, environment: str | None = None,
+                            limit: int = 100, offset: int = 0) -> dict:
+        return self._get("/analytics/findings/lifecycle", state=state, tool=tool, severity=severity,
+                         category=category, data_origin=data_origin, project=project, branch=branch,
+                         environment=environment, limit=limit, offset=offset)
+
+    def analytics_events(self, state: str, *, tool: str | None = None, project: str | None = None,
+                         branch: str | None = None, environment: str | None = None, since: Any = None,
+                         until: Any = None, limit: int = 100, offset: int = 0) -> dict:
+        """``GET /analytics/findings/{new,resolved,recurring}``."""
+
+        if state not in {"new", "resolved", "recurring"}:
+            raise ValueError(f"unknown event list: {state!r}")
+        return self._get(f"/analytics/findings/{state}", tool=tool, project=project, branch=branch,
+                         environment=environment, since=since, until=until, limit=limit, offset=offset)
+
+    def analytics_risk_trends(self, *, project: str | None = None, branch: str | None = None,
+                              environment: str | None = None, since: Any = None, until: Any = None,
+                              limit: int = 100, offset: int = 0) -> dict:
+        return self._get("/analytics/risk-trends", project=project, branch=branch, environment=environment,
+                         since=since, until=until, limit=limit, offset=offset)
+
+    def analytics_scanners(self, *, project: str | None = None, branch: str | None = None,
+                           environment: str | None = None, limit: int = 200) -> dict:
+        return self._get("/analytics/scanners", project=project, branch=branch, environment=environment,
+                         limit=limit)
+
+    def analytics_comparison(self, deployment_id: int, *, against: int | None = None, limit: int = 100,
+                             offset: int = 0) -> dict:
+        return self._get(f"/analytics/assessments/{int(deployment_id)}/comparison",
+                         against=int(against) if against else None, limit=limit, offset=offset)
 
     def evaluate(self, body: dict) -> dict:
         """``POST /risk/evaluate``: score and persist the supplied reports."""

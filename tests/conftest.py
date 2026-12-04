@@ -9,7 +9,9 @@
       ``postgresql://postgres:secret@127.0.0.1:5432/postgres``. Each test gets
       its own ``xprisk_test_<random>`` database, dropped afterwards, so tests
       never share state and never touch the database in the URL itself.
-      Without the variable these cases are *skipped*, visibly, not passed.
+      Without the variable these cases are *skipped*, visibly, not passed,
+      unless ``XPRISK_REQUIRE_POSTGRES_TESTS=1`` (set in CI), which makes a
+      missing URL a failure.
 
 ``migrated_url``
     ``database_url`` brought to the latest Alembic revision. The schema comes
@@ -24,7 +26,15 @@ import uuid
 
 import pytest
 
+#: A token in the developer's shell (the CLI and dashboard read it too) would turn
+#: on authentication in every application the suite builds. Tests that exercise
+#: authentication pass a token explicitly, so the ambient one is dropped here,
+#: before any test module imports ``backend.app.main``.
+os.environ.pop("XPRISK_API_TOKEN", None)
+
 POSTGRES_ENV = "XPRISK_TEST_POSTGRES_URL"
+#: Set to ``1`` (as CI does) to make a missing PostgreSQL URL a failure, not a skip.
+REQUIRE_POSTGRES_ENV = "XPRISK_REQUIRE_POSTGRES_TESTS"
 
 
 def _postgres_database(admin_url: str):
@@ -50,6 +60,10 @@ def database_url(request, tmp_path):
 
     admin_url = os.environ.get(POSTGRES_ENV)
     if not admin_url:
+        if os.environ.get(REQUIRE_POSTGRES_ENV) == "1":
+            # CI provides a PostgreSQL service; a missing URL there is a broken
+            # pipeline, and skipping would turn it into a quiet green run.
+            pytest.fail(f"{REQUIRE_POSTGRES_ENV}=1 but {POSTGRES_ENV} is not set; the PostgreSQL cases must run")
         pytest.skip(f"PostgreSQL not configured: set {POSTGRES_ENV} to run these cases")
 
     from sqlalchemy import text

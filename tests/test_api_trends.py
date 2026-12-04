@@ -8,6 +8,9 @@ import pytest
 
 from tests.test_api_deployments import SECRETS, scan, seed_at
 
+#: Test categories (README section 15): see `pytest -m <marker>`.
+pytestmark = [pytest.mark.integration]
+
 BASE = datetime(2026, 4, 1, 9, tzinfo=timezone.utc)
 
 
@@ -18,6 +21,7 @@ def test_no_history_is_an_empty_series(api):
     assert body["summary"]["mean_score"] is None and body["summary"]["decisions"] == {}
 
 
+@pytest.mark.fixture
 def test_points_are_oldest_first_and_match_storage(api, migrated_storage):
     ids = [seed_at(migrated_storage, BASE + timedelta(days=d)).id for d in (2, 0, 1)]
     latest = scan(api, gitleaks=SECRETS, branch="main")

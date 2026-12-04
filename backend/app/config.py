@@ -35,8 +35,9 @@ to vary configuration should construct their own
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from backend.app.database.database import DEFAULT_SQLITE_URL
@@ -90,6 +91,7 @@ class AppSettings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
+        populate_by_name=True,
     )
 
     app_name: str = Field(default="XPRisk", alias="APP_NAME")
@@ -97,6 +99,32 @@ class AppSettings(BaseSettings):
     database_url: str = Field(default=DEFAULT_SQLITE_URL, alias="DATABASE_URL")
     api_prefix: str = Field(default="/api", alias="API_PREFIX")
     cors_origins: str = Field(default="http://localhost:8501", alias="CORS_ORIGINS")
+    #: API credentials (backend/app/security.py; docs/api.md, "Security"). No
+    #: defaults: with neither set, only APP_ENV development/test may start, and
+    #: they run unauthenticated with a warning. Blank counts as unset.
+    #: XPRISK_API_TOKEN: one token with every scope.
+    xprisk_api_token: SecretStr | None = None
+    #: XPRISK_API_TOKENS_FILE: JSON file of named, scoped, expiring token digests.
+    xprisk_api_tokens_file: Path | None = None
+    #: Failed authentications per client allowed within the window before 429.
+    xprisk_auth_max_failures: int = Field(default=10, ge=1, le=100_000)
+    xprisk_auth_failure_window_seconds: int = Field(default=60, ge=1, le=86_400)
+
+    @field_validator("xprisk_api_tokens_file", mode="before")
+    @classmethod
+    def _blank_path_is_unset(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("xprisk_api_token", mode="before")
+    @classmethod
+    def _blank_token_is_unset(cls, value: object) -> object:
+        if isinstance(value, SecretStr):
+            value = value.get_secret_value()
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return value.strip() if isinstance(value, str) else value
 
     @property
     def cors_origin_list(self) -> list[str]:

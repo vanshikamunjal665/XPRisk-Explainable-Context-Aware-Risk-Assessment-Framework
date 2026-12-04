@@ -73,11 +73,13 @@ def needs(job: str) -> set[str]:
 # -- structure ------------------------------------------------------------------------------------
 
 
+@pytest.mark.unit
 def test_the_workflow_is_active_and_has_the_planned_jobs():
     assert "NOT YET WIRED" not in WORKFLOW_TEXT
     assert set(JOBS) == {"tests", *SCAN_JOBS, "evaluate", "gate", "warning-approval", "verdict", "deploy"}
 
 
+@pytest.mark.unit
 def test_triggers_never_use_pull_request_target():
     triggers = WORKFLOW.get("on", WORKFLOW.get(True))  # PyYAML reads the key `on` as True
     assert set(triggers) == {"pull_request", "push", "workflow_dispatch"}
@@ -85,6 +87,7 @@ def test_triggers_never_use_pull_request_target():
     assert "workflow_run" not in WORKFLOW_CODE
 
 
+@pytest.mark.unit
 def test_job_ordering():
     assert needs("evaluate") == set(SCAN_JOBS)
     assert needs("gate") == {"tests", "evaluate"}
@@ -94,14 +97,20 @@ def test_job_ordering():
     assert not needs("tests") and all(not needs(job) for job in SCAN_JOBS)
 
 
+@pytest.mark.unit
 def test_job_conditions_fail_closed():
     assert JOBS["evaluate"]["if"] == "${{ !cancelled() }}"
     assert "if" not in JOBS["gate"], "the gate runs only when tests and evaluation both succeeded"
     assert JOBS["warning-approval"]["if"] == "${{ needs.gate.outputs.decision == 'WARNING' }}"
     assert JOBS["verdict"]["if"] == "${{ always() }}", "a skipped verdict would look like a passing check"
-    assert "pull_request" in JOBS["deploy"]["if"] and "refs/heads/main" in JOBS["deploy"]["if"]
+    deploy_if = JOBS["deploy"]["if"]
+    assert "pull_request" in deploy_if and "refs/heads/main" in deploy_if
+    # Deployment depends on the verdict job's own result, stated explicitly.
+    assert "needs.verdict.result == 'success'" in deploy_if
+    assert "!cancelled()" in deploy_if and "always()" not in deploy_if
 
 
+@pytest.mark.unit
 def test_permissions_are_read_only():
     assert WORKFLOW["permissions"] == {"contents": "read"}
     for name, job in JOBS.items():
@@ -109,6 +118,7 @@ def test_permissions_are_read_only():
             assert level in ("read", "none"), f"{name} asks for {scope}: {level}"
 
 
+@pytest.mark.unit
 def test_every_job_and_scanner_step_has_a_timeout():
     for name, job in JOBS.items():
         assert 0 < job["timeout-minutes"] <= 30, name
@@ -118,6 +128,7 @@ def test_every_job_and_scanner_step_has_a_timeout():
     assert int(WORKFLOW["env"]["XPRISK_SCAN_TIMEOUT"]) > 0
 
 
+@pytest.mark.unit
 def test_actions_are_pinned_to_full_commit_shas():
     uses = re.findall(r"uses:\s*(\S+)(.*)", WORKFLOW_TEXT)
     assert uses
@@ -131,6 +142,7 @@ def test_actions_are_pinned_to_full_commit_shas():
     }
 
 
+@pytest.mark.unit
 def test_checkouts_do_not_persist_the_token():
     for name, job in JOBS.items():
         for item in job.get("steps", []):
@@ -138,6 +150,7 @@ def test_checkouts_do_not_persist_the_token():
                 assert item["with"]["persist-credentials"] is False, name
 
 
+@pytest.mark.unit
 def test_scanner_downloads_are_pinned_and_checksum_verified():
     env = WORKFLOW["env"]
     assert re.fullmatch(r"\d+\.\d+\.\d+", env["GITLEAKS_VERSION"]) and re.fullmatch(r"[0-9a-f]{64}", env["GITLEAKS_SHA256"])
@@ -149,6 +162,7 @@ def test_scanner_downloads_are_pinned_and_checksum_verified():
     assert '"checkov==${CHECKOV_VERSION}"' in step("scan-checkov", "Install Checkov (pinned, isolated virtualenv)")["run"]
 
 
+@pytest.mark.unit
 def test_secrets_and_untrusted_input_never_appear_inside_scripts():
     for name, job in JOBS.items():
         for item in job.get("steps", []):
@@ -159,12 +173,34 @@ def test_secrets_and_untrusted_input_never_appear_inside_scripts():
     assert "set -x" not in WORKFLOW_CODE
 
 
+@pytest.mark.unit
 def test_tests_job_runs_the_suite_and_the_comparative_check():
     scripts = " ".join(s.get("run", "") for s in steps("tests"))
     assert "pip install -r requirements-dev.txt" in scripts
     assert "pytest" in scripts and "xprisk_comparative.py --check" in scripts
 
 
+@pytest.mark.unit
+def test_tests_job_runs_the_postgresql_cases():
+    """The database-backed cases run against PostgreSQL in CI instead of being skipped."""
+
+    job = JOBS["tests"]
+    service = job["services"]["postgres"]
+    image = service["image"]
+    assert re.fullmatch(r"postgres:16[\w.-]*@sha256:[0-9a-f]{64}", image), "PostgreSQL 16, pinned by digest"
+    assert service["ports"] == ["127.0.0.1:5432:5432"], "reachable from the runner only"
+    assert "--health-cmd" in service["options"] and "pg_isready" in service["options"]
+    assert "PASSWORD" not in str(service.get("env", {})), "no credential in the workflow"
+    env = job["env"]
+    assert env["XPRISK_TEST_POSTGRES_URL"] == "postgresql://postgres@127.0.0.1:5432/postgres"
+    assert env["XPRISK_REQUIRE_POSTGRES_TESTS"] == "1", "a missing URL must fail, not skip"
+    names = [s.get("name") for s in steps("tests")]
+    ready = names.index("Confirm PostgreSQL accepts connections")
+    assert ready < names.index("Run the test suite (SQLite and PostgreSQL)")
+    assert step("tests", "Confirm PostgreSQL accepts connections").get("timeout-minutes")
+
+
+@pytest.mark.unit
 def test_each_scan_job_always_uploads_its_status():
     for job, scanner in SCAN_JOBS.items():
         upload = step(job, "Upload scan result")
@@ -178,6 +214,7 @@ def test_each_scan_job_always_uploads_its_status():
         assert "XPRISK_PRESCAN_ERROR" in runner["env"] or "XPRISK_NOT_CONFIGURED" in runner["env"]
 
 
+@pytest.mark.unit
 def test_installation_failures_are_recorded_not_fatal():
     for job in ("scan-gitleaks", "scan-trivy", "scan-checkov"):
         install = next(s for s in steps(job) if s.get("id") == "install")
@@ -185,6 +222,7 @@ def test_installation_failures_are_recorded_not_fatal():
     assert step("scan-trivy", "Build the scan target image")["continue-on-error"] is True
 
 
+@pytest.mark.unit
 def test_sonarqube_is_optional_but_never_silently_absent():
     config = step("scan-sonarqube", "Check SonarQube configuration")
     assert config["env"]["SONAR_TOKEN"] == "${{ secrets.SONAR_TOKEN }}"
@@ -196,6 +234,7 @@ def test_sonarqube_is_optional_but_never_silently_absent():
     assert evaluate["env"]["XPRISK_MAY_SKIP"] == "${{ vars.XPRISK_REQUIRE_SONARQUBE == 'true' && '' || 'sonarqube' }}"
 
 
+@pytest.mark.unit
 def test_evaluation_takes_real_scanner_artifacts_only():
     download = step("evaluate", "Download scan results")
     assert download["with"]["pattern"] == "xprisk-scan-*" and download["with"]["merge-multiple"] is False
@@ -208,6 +247,7 @@ def test_evaluation_takes_real_scanner_artifacts_only():
     assert upload["with"]["name"] == "xprisk-assessment" and upload["with"]["if-no-files-found"] == "error"
 
 
+@pytest.mark.unit
 def test_no_fixture_reaches_the_pipeline():
     assert "--allow-fixture" not in WORKFLOW_CODE
     assert "fixtures/" not in WORKFLOW_CODE.replace("fixtures/**", ""), "only the Sonar exclusion may mention fixtures"
@@ -215,10 +255,14 @@ def test_no_fixture_reaches_the_pipeline():
     assert not re.search(r"/scan(?!\.sh)", WORKFLOW_CODE), "POST /scan (which can replay fixtures) is not used"
 
 
+@pytest.mark.unit
 def test_gate_and_approval_configuration():
     script = step("gate", "Enforce the XPRisk decision")["run"]
     assert "gate" in script and "--warning-ok" in script and '--expect-commit "$GITHUB_SHA"' in script
-    assert JOBS["gate"]["outputs"]["decision"] == "${{ steps.gate.outputs.decision }}"
+    assert '--summary-markdown "$GITHUB_STEP_SUMMARY"' in script
+    assert JOBS["gate"]["outputs"] == {
+        key: f"${{{{ steps.gate.outputs.{key} }}}}" for key in ("decision", "risk_score", "deployment_id", "coverage")
+    }
     assert not any("pip install" in s.get("run", "") for s in steps("gate")), "the gate runs on the standard library"
     approval = JOBS["warning-approval"]
     assert approval["environment"]["name"] == "xprisk-warning-approval"
@@ -227,20 +271,30 @@ def test_gate_and_approval_configuration():
     verdict_env = step("verdict", "Combine the gate and approval results")["env"]
     assert verdict_env == {"GATE_RESULT": "${{ needs.gate.result }}",
                            "DECISION": "${{ needs.gate.outputs.decision }}",
-                           "APPROVAL_RESULT": "${{ needs.warning-approval.result }}"}
+                           "APPROVAL_RESULT": "${{ needs.warning-approval.result }}",
+                           "RISK_SCORE": "${{ needs.gate.outputs.risk_score }}",
+                           "ASSESSMENT_ID": "${{ needs.gate.outputs.deployment_id }}",
+                           "COVERAGE": "${{ needs.gate.outputs.coverage }}"}
+    verdict_script = step("verdict", "Combine the gate and approval results")["run"]
+    for flag in ('--risk-score "$RISK_SCORE"', '--assessment-id "$ASSESSMENT_ID"', '--coverage "$COVERAGE"',
+                 '--summary-markdown "$GITHUB_STEP_SUMMARY"'):
+        assert flag in verdict_script
 
 
+@pytest.mark.unit
 def test_deploy_is_a_placeholder():
     script = " ".join(s.get("run", "") for s in steps("deploy"))
     assert "deploys nothing" in script and "uses" not in "".join(str(s) for s in steps("deploy"))
 
 
+@pytest.mark.unit
 def test_scanner_versions_match_the_recorded_fixtures():
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     for tool, key in (("Gitleaks", "GITLEAKS_VERSION"), ("Trivy", "TRIVY_VERSION"), ("Checkov", "CHECKOV_VERSION")):
         assert WORKFLOW["env"][key] in readme, f"{tool} {WORKFLOW['env'][key]} is not the version documented"
 
 
+@pytest.mark.unit
 def test_the_docs_describe_the_manual_github_settings():
     text = (REPO / "docs" / "ci-cd.md").read_text(encoding="utf-8")
     for needle in ("xprisk-warning-approval", "Required reviewers", "Prevent self-review",
@@ -266,6 +320,10 @@ def run_step(script: str, workdir: Path, env: dict[str, str]) -> subprocess.Comp
     path = workdir / "step.sh"
     path.write_text(script, encoding="utf-8", newline="\n")
     full_env = dict(os.environ)
+    # When this suite itself runs on GitHub Actions, never let a step under test
+    # append to the real runner's output or summary files.
+    full_env.update(GITHUB_OUTPUT=str(workdir / "unused-output.txt"),
+                    GITHUB_STEP_SUMMARY=str(workdir / "unused-summary.md"))
     full_env.update(env)
     full_env["PATH"] = os.pathsep.join([str(Path(sys.executable).parent), full_env.get("PATH", "")])
     full_env["PYTHONPATH"] = str(REPO)
@@ -316,6 +374,8 @@ SCENARIOS = {
 }
 
 
+@pytest.mark.integration
+@pytest.mark.slow
 @needs_bash
 @pytest.mark.parametrize("scenario, decision, gate_code", [
     ("SAFE", "SAFE", 0), ("WARNING", "WARNING", 0), ("BLOCK", "BLOCK", 20), ("PARTIAL", "WARNING", 0),
@@ -334,20 +394,37 @@ def test_pipeline_scripts_end_to_end(tmp_path, scenario, decision, gate_code):
 
     gated = run_step(step("gate", "Enforce the XPRisk decision")["run"], tmp_path, ci_env(tmp_path))
     assert gated.returncode == gate_code, gated.stdout + gated.stderr
-    gate_decision = outputs(tmp_path / "out.txt")["decision"]
+    gate_out = outputs(tmp_path / "out.txt")
+    gate_decision = gate_out["decision"]
     assert gate_decision == decision
+    # The gate explains itself in the log and in the job Summary.
+    assert gate_out["deployment_id"] == str(report["deployment_id"]) and gate_out["coverage"] == report["coverage"]["level"]
+    assert float(gate_out["risk_score"]) == report["risk_score"]
+    assert "score derivation:" in gated.stdout and "scanners:" in gated.stdout
+    gate_summary = (tmp_path / "summary.md").read_text()
+    assert f"## XPRisk deployment gate: {decision}" in gate_summary
+    if decision == "BLOCK":
+        assert "most influential findings:" in gated.stdout and "TRIVY" in gated.stdout
+    if scenario == "PARTIAL":
+        assert "incomplete: checkov=TIMEOUT" in gated.stdout
 
     gate_result = "success" if gated.returncode == 0 else "failure"
     approval = {"SAFE": "skipped", "WARNING": "success", "BLOCK": "skipped"}[decision]
-    verdict = run_step(step("verdict", "Combine the gate and approval results")["run"], tmp_path,
-                       {"GATE_RESULT": gate_result, "DECISION": gate_decision, "APPROVAL_RESULT": approval})
+    verdict_env = {"GATE_RESULT": gate_result, "DECISION": gate_decision, "APPROVAL_RESULT": approval,
+                   "RISK_SCORE": gate_out["risk_score"], "ASSESSMENT_ID": gate_out["deployment_id"],
+                   "COVERAGE": gate_out["coverage"], "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md")}
+    verdict = run_step(step("verdict", "Combine the gate and approval results")["run"], tmp_path, verdict_env)
     assert (verdict.returncode == 0) == (decision != "BLOCK"), verdict.stdout
+    assert f"policy result     {decision}  (assessment #{report['deployment_id']}" in verdict.stdout
+    assert ("deployment        allowed" in verdict.stdout) == (decision != "BLOCK")
+    assert "## XPRisk verdict:" in (tmp_path / "summary.md").read_text()
     if decision == "WARNING":
         rejected = run_step(step("verdict", "Combine the gate and approval results")["run"], tmp_path,
                             {"GATE_RESULT": "success", "DECISION": "WARNING", "APPROVAL_RESULT": "failure"})
         assert rejected.returncode == cli.EXIT_NOT_APPROVED
 
 
+@pytest.mark.integration
 @needs_bash
 @pytest.mark.parametrize("damage", ["missing", "corrupt", "stale", "no-artifacts"])
 def test_evaluate_step_fails_on_bad_artifacts_and_the_gate_fails_closed(tmp_path, damage):
@@ -368,6 +445,8 @@ def test_evaluate_step_fails_on_bad_artifacts_and_the_gate_fails_closed(tmp_path
     assert gated.returncode == cli.EXIT_ERROR
 
 
+@pytest.mark.integration
+@pytest.mark.slow
 @needs_bash
 def test_gate_step_refuses_a_report_for_another_commit(tmp_path):
     make_artifacts(tmp_path / "scans", SCENARIOS["SAFE"])
@@ -376,6 +455,7 @@ def test_gate_step_refuses_a_report_for_another_commit(tmp_path):
     assert gated.returncode == cli.EXIT_ERROR
 
 
+@pytest.mark.integration
 @needs_bash
 def test_required_sonarqube_that_is_not_configured_fails(tmp_path):
     make_artifacts(tmp_path / "scans", SCENARIOS["SAFE"])
@@ -408,6 +488,10 @@ def run_scan(tmp_path: Path, scanner: str, **env: str) -> tuple[subprocess.Compl
     fake.chmod(0o755)
     out_dir = tmp_path / "out"
     full_env = dict(os.environ)
+    # When this suite itself runs on GitHub Actions, never let a step under test
+    # append to the real runner's output or summary files.
+    full_env.update(GITHUB_OUTPUT=str(tmp_path / "unused-output.txt"),
+                    GITHUB_STEP_SUMMARY=str(tmp_path / "unused-summary.md"))
     full_env.update(env)
     full_env.update(PYTHON=Path(sys.executable).as_posix(), PYTHONPATH=str(REPO), GITHUB_SHA=SHA,
                     PATH=os.pathsep.join([str(fake_bin), full_env.get("PATH", "")]))
@@ -417,6 +501,8 @@ def run_scan(tmp_path: Path, scanner: str, **env: str) -> tuple[subprocess.Compl
     return result, manifest
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 @needs_bash
 @pytest.mark.parametrize("env, status", [
     ({"FAKE_EXIT": "1", "FAKE_REPORT": json.dumps(GITLEAKS_TWO)}, "SUCCESS"),
@@ -440,17 +526,173 @@ def test_scan_wrapper_records_every_outcome(tmp_path, env, status):
         assert "could not be installed" in manifest["error"]
 
 
+@pytest.mark.integration
 @needs_bash
 def test_scan_wrapper_reports_a_missing_scanner_as_unavailable(tmp_path):
     result, manifest = run_scan(tmp_path, "checkov", CHECKOV=str(tmp_path / "no-such-checkov"))
     assert result.returncode == 0 and manifest["status"] == "UNAVAILABLE"
 
 
+@pytest.mark.integration
 @needs_bash
 def test_scan_wrapper_rejects_bad_usage(tmp_path):
     result, manifest = run_scan(tmp_path, "nmap")
     assert result.returncode == 2 and not manifest
 
 
+@pytest.mark.unit
 def test_scan_wrapper_uses_lf_line_endings():
     assert b"\r\n" not in (REPO / "tools/ci/scan.sh").read_bytes()
+
+
+# -- the job graph: which jobs run for each outcome -------------------------------------------------
+#
+# The scripts above are tested one step at a time. This walks the workflow's own
+# `needs` graph and evaluates each job's real `if:` expression, so a change to a
+# condition is caught here rather than on GitHub. GitHub adds an implicit
+# `success()` to an `if` without a status function. Whether that `success()`
+# looks at direct `needs` only or at every ancestor job is modelled both ways:
+# the gate must hold under either reading.
+
+JOB_ORDER = ["tests", *SCAN_JOBS, "evaluate", "gate", "warning-approval", "verdict", "deploy"]
+STATUS_FUNCTIONS = ("always()", "success()", "failure()", "cancelled()")
+
+
+def ancestors(job: str) -> set[str]:
+    found: set[str] = set()
+    for parent in needs(job):
+        found |= {parent} | ancestors(parent)
+    return found
+
+
+def evaluate_if(expression: str, *, context: dict, upstream_ok: bool) -> bool:
+    """Evaluate the subset of GitHub expression syntax this workflow uses."""
+
+    body = expression.strip()
+    if body.startswith("${{") and body.endswith("}}"):
+        body = body[3:-2].strip()
+    if not any(fn in body for fn in STATUS_FUNCTIONS):
+        body = f"success() && ({body})"
+
+    def lookup(match: re.Match) -> str:
+        value: object = context
+        for part in match.group(0).split("."):
+            value = value.get(part, "") if isinstance(value, dict) else ""
+        return repr(value)
+
+    py = re.sub(r"\b(?:needs|github)(?:\.[A-Za-z_][\w-]*)+", lookup, body)
+    py = py.replace("&&", " and ").replace("||", " or ")
+    py = re.sub(r"!(?!=)", " not ", py)
+    for fn, value in (("success()", upstream_ok), ("failure()", not upstream_ok),
+                      ("always()", True), ("cancelled()", False)):
+        py = py.replace(fn, repr(value))
+    assert re.fullmatch(r"[\s\w'()/!=.-]*", py), f"unsupported expression: {expression}"
+    return bool(eval(py, {"__builtins__": {}}, {}))  # noqa: S307 - workflow text, not user input
+
+
+def simulate(outcome: dict[str, str], *, event: str, model: str,
+             deploy_if: str | None = None) -> dict[str, str]:
+    """Job results for one run. ``outcome`` says how the jobs that run end up."""
+
+    results: dict[str, str] = {}
+    outputs_: dict[str, dict[str, str]] = {}
+    for job in JOB_ORDER:
+        considered = needs(job) if model == "direct" else ancestors(job)
+        context = {
+            "needs": {d: {"result": results[d], "outputs": outputs_.get(d, {})} for d in needs(job)},
+            "github": {"event_name": event,
+                       "ref": "refs/heads/main" if event == "push" else "refs/pull/8/merge"},
+        }
+        condition = deploy_if if job == "deploy" and deploy_if else JOBS[job].get("if", "${{ success() }}")
+        if not evaluate_if(condition, context=context,
+                           upstream_ok=all(results[d] == "success" for d in considered)):
+            results[job] = "skipped"
+            continue
+        if job == "gate":
+            decision = outcome["decision"]
+            # Same exit codes as `gate --warning-ok`; ERROR is an operational failure.
+            passed = decision in ("SAFE", "WARNING")
+            results[job], outputs_[job] = ("success" if passed else "failure"), {"decision": decision}
+        elif job == "verdict":
+            code, _ = cli.decide_verdict(results["gate"], outputs_.get("gate", {}).get("decision", ""),
+                                         results["warning-approval"])
+            results[job] = "success" if code == cli.EXIT_SAFE else "failure"
+        else:
+            results[job] = outcome.get(job, "success")
+    return results
+
+
+OUTCOMES = {
+    "SAFE": {"decision": "SAFE"},
+    "WARNING approved": {"decision": "WARNING", "warning-approval": "success"},
+    "WARNING rejected": {"decision": "WARNING", "warning-approval": "failure"},
+    "BLOCK": {"decision": "BLOCK"},
+    "gate error": {"decision": "ERROR"},
+    "evaluation failed": {"decision": "SAFE", "evaluate": "failure"},
+    "tests failed": {"decision": "SAFE", "tests": "failure"},
+}
+ALLOWED = {"SAFE", "WARNING approved"}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model", ["direct", "transitive"])
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("name", list(OUTCOMES))
+def test_job_graph_deploys_only_after_a_passing_verdict(name, event, model):
+    results = simulate(OUTCOMES[name], event=event, model=model)
+    assert results["verdict"] != "skipped", "the verdict always reports"
+    assert (results["verdict"] == "success") == (name in ALLOWED), results
+    assert (results["deploy"] != "skipped") == (name in ALLOWED and event == "push"), results
+    if name == "BLOCK":
+        assert results["gate"] == "failure" and results["deploy"] == "skipped"
+    if name.startswith("WARNING"):
+        assert results["warning-approval"] != "skipped", "a WARNING always goes to the protected environment"
+    else:
+        assert results["warning-approval"] == "skipped", "only WARNING asks for approval"
+    if name in ("evaluation failed", "tests failed"):
+        assert results["gate"] == "skipped" and results["verdict"] == "failure"
+
+
+@pytest.mark.unit
+def test_the_previous_deploy_condition_never_deployed_a_safe_run():
+    """Pins the bug the explicit `needs.verdict.result` condition fixes.
+
+    `warning-approval` is skipped on every SAFE run. With the old condition,
+    an ancestor-wide implicit `success()` therefore skipped the deployment even
+    though the verdict passed.
+    """
+
+    old = "${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}"
+    assert simulate(OUTCOMES["SAFE"], event="push", model="transitive", deploy_if=old)["deploy"] == "skipped"
+    assert simulate(OUTCOMES["SAFE"], event="push", model="transitive")["deploy"] == "success"
+
+
+@pytest.mark.unit
+def test_the_expression_evaluator_rejects_what_it_does_not_understand():
+    with pytest.raises(AssertionError):
+        evaluate_if("${{ contains(github.ref, 'main') }}", context={}, upstream_ok=True)
+
+
+@pytest.mark.unit
+def test_the_api_token_is_never_hardcoded_and_production_is_never_tokenless():
+    """docs/ci-cd.md 4.4: the pipeline needs no XPRisk API token.
+
+    If one is ever added it must come from a secret, and no step may run the
+    in-process API as production without one (it would refuse to start).
+    """
+
+    def envs():
+        yield "workflow", WORKFLOW.get("env") or {}
+        for name, job in JOBS.items():
+            yield name, job.get("env") or {}
+            for step in job.get("steps", []):
+                yield f"{name}/{step.get('name', step.get('uses', '?'))}", step.get("env") or {}
+
+    for where, env in envs():
+        token = env.get("XPRISK_API_TOKEN")
+        if token is not None:
+            assert str(token).strip().startswith("${{ secrets."), f"{where}: XPRISK_API_TOKEN must come from a secret"
+        app_env = str(env.get("APP_ENV", "")).strip().lower()
+        if app_env in {"production", "prod"}:
+            assert token is not None, f"{where}: APP_ENV={app_env} without XPRISK_API_TOKEN cannot start"
+    assert "Bearer " not in WORKFLOW_CODE

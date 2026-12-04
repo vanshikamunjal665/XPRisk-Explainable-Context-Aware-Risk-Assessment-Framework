@@ -13,7 +13,7 @@ Architecture: the dashboard is an HTTP client of the XPRisk API and nothing
 else. It never scores, thresholds, explains or touches the database; every
 value on screen is what an API endpoint returned (``dashboard/api_client.py``).
 Views: Overview, Deployment History, Findings Explorer, Risk Analysis,
-Explainability and New Assessment.
+Explainability, Historical Analytics (Phase 17) and New Assessment.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from dashboard import api_client  # noqa: E402
 from dashboard.api_client import ApiError, ApiUnavailable  # noqa: E402
 from dashboard.components.ui import apply_theme, header, show_api_error  # noqa: E402
 from dashboard.state import NAV_KEY, VIEWS, init_from_query_params, sync_query_params  # noqa: E402
-from dashboard.views import assess, explain, findings, history, overview, risk  # noqa: E402
+from dashboard.views import analytics, assess, explain, findings, history, overview, risk  # noqa: E402
 
 RENDERERS = {
     "Overview": overview.render,
@@ -39,6 +39,7 @@ RENDERERS = {
     "Findings Explorer": findings.render,
     "Risk Analysis": risk.render,
     "Explainability": explain.render,
+    "Historical Analytics": analytics.render,
     "New Assessment": assess.render,
 }
 
@@ -78,7 +79,8 @@ def main() -> None:
         st.error(f"Dashboard misconfigured: {exc}")
         return
     unreachable = _sidebar_status(client)
-    st.sidebar.caption("The API has no authentication: run it on localhost or a trusted network (docs/api.md).")
+    st.sidebar.caption("Requests carry `XPRISK_API_TOKEN` when it is set; the API requires a token outside "
+                       "development and test (docs/api.md, Security).")
 
     if isinstance(unreachable, ApiUnavailable):
         # Every view needs the API; say so once instead of waiting on more failed connections.

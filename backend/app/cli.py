@@ -462,6 +462,7 @@ def build_request(
     change_status: str,
     branch: str = "",
     commit_id: str | None = None,
+    project: str | None = None,
 ) -> dict[str, Any]:
     """The ``POST /risk/evaluate`` body. Enforces the REAL/FIXTURE rules first."""
 
@@ -500,6 +501,8 @@ def build_request(
     }
     if commit_id:
         body["commit_id"] = commit_id[:255]
+    if project and project.strip():
+        body["project"] = project.strip()[:255]
     return body
 
 
@@ -560,10 +563,10 @@ def http_client(api_url: str, timeout: float) -> Any:
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise OperationalError("--api-url must be an http(s) URL with a host")
     headers = {"Accept": "application/json", "User-Agent": f"xprisk-cli/{CLI_VERSION}"}
-    token = os.environ.get("XPRISK_API_TOKEN")
+    token = (os.environ.get("XPRISK_API_TOKEN") or "").strip()
     if token:
-        # The API itself has no authentication (docs/api.md). This header is for a
-        # reverse proxy in front of it; the value is read from the environment only.
+        # An API started with XPRISK_API_TOKEN requires this header (docs/api.md,
+        # "Security"). The value is read from the environment only, never printed.
         headers["Authorization"] = f"Bearer {token}"
     return httpx.Client(base_url=api_url.rstrip("/"), timeout=timeout, headers=headers)
 
@@ -590,7 +593,17 @@ def in_process_client(database_url: str | None) -> Any:
     except Exception as exc:  # noqa: BLE001 - any migration failure is operational
         raise OperationalError(f"database initialization failed ({exc.__class__.__name__})") from exc
     assert isinstance(settings, AppSettings)
-    return TestClient(create_app(settings), raise_server_exceptions=False)
+    from backend.app.security import ApiAuthConfigError
+
+    try:
+        application = create_app(settings)
+    except ApiAuthConfigError as exc:  # no credential outside development/test, or a bad token file
+        raise OperationalError(str(exc)) from exc
+    client = TestClient(application, raise_server_exceptions=False)
+    if settings.xprisk_api_token is not None:
+        # The in-process app enforces the token like a served one; present it.
+        client.headers["Authorization"] = f"Bearer {settings.xprisk_api_token.get_secret_value()}"
+    return client
 
 
 # -- the assessment report ----------------------------------------------------------------------
@@ -628,6 +641,13 @@ def build_report(
     for name in inputs.not_configured:
         scanners[name] = {"status": NOT_CONFIGURED}
     explanation = result.get("explanation") or {}
+    # The explainability layer names the ranked findings ``finding_contributors``
+    # (``Explanation.to_dict``). This used to read ``top_contributors``, a key the
+    # API never sends, so every report carried an empty list and a BLOCK could not
+    # say which findings caused it. ``top_contributors`` stays the report's key.
+    contributors = explanation.get("finding_contributors")
+    if contributors is None:
+        contributors = explanation.get("top_contributors")
     return {
         "schema": REPORT_SCHEMA,
         "status": "ok",
@@ -662,7 +682,11 @@ def build_report(
             "headline": explanation.get("headline"),
             "summary": explanation.get("summary"),
             "derivation": explanation.get("derivation"),
-            "top_contributors": (explanation.get("top_contributors") or [])[:10],
+            "top_contributors": list(contributors or [])[:10],
+            "context_contributors": list(explanation.get("context_contributors") or []),
+            "total_raw": explanation.get("total_raw"),
+            "category_raw_risk": dict(explanation.get("category_raw_risk") or {}),
+            "dominant_category": explanation.get("dominant_category"),
         },
         "recommendation": result.get("recommendation") or {},
         "model_limitations": list(MODEL_LIMITATIONS),
@@ -701,11 +725,14 @@ def human_summary(report: dict[str, Any]) -> str:
     ]
     for name, info in sorted((report.get("scanners") or {}).items()):
         origin = (report.get("data_origins") or {}).get(name, "-")
-        extra = f"  ({info.get('error')})" if info.get("error") else ""
+        extra = f"  ({_clean(info.get('error'), 200)})" if info.get("error") else ""
         lines.append(f"    {name:<10} {info.get('api_status') or info.get('status'):<14} {origin}{extra}")
     headline = (report.get("explanation") or {}).get("headline")
     if headline:
         lines.append(f"  why             {headline}")
+    for c in _contributors(report, 3):
+        lines.append(f"    top #{_clean(c.get('rank'), 4):<10} {_clean(c.get('label'), 60)} ({_clean(c.get('severity'), 10)}, "
+                     f"{_clean(c.get('tool'), 12)}, raw {_fmt(c.get('raw_risk'))})")
     action = (report.get("recommendation") or {}).get("action")
     if action:
         lines.append(f"  action          {action}")
@@ -714,6 +741,15 @@ def human_summary(report: dict[str, Any]) -> str:
     lines.append("  model limitations (not hidden):")
     lines.extend(f"    - {item}" for item in report.get("model_limitations") or [])
     return "\n".join(scrub(line) for line in lines) + "\n"
+
+
+def _md_contributors(report: dict[str, Any]) -> str:
+    items = _contributors(report, 5)
+    if not items:
+        return ""
+    return "**Most influential findings:** " + "; ".join(
+        f"{_md_cell(c.get('label'), 60)} ({_md_cell(c.get('severity'), 10)}, {_md_cell(c.get('tool'), 12)})"
+        for c in items) + "\n\n"
 
 
 def markdown_summary(report: dict[str, Any]) -> str:
@@ -734,8 +770,177 @@ def markdown_summary(report: dict[str, Any]) -> str:
         f"{report.get('gate_decision')} | {coverage.get('level')} |\n\n"
         f"| Scanner | Status | Origin | Findings |\n|---|---|---|---|\n{rows}\n\n"
         f"**Why:** {(report.get('explanation') or {}).get('headline') or '-'}\n\n"
+        f"{_md_contributors(report)}"
         f"**Action:** {(report.get('recommendation') or {}).get('action') or '-'}\n\n"
         f"<details><summary>Model limitations</summary>\n\n{limits}\n\n</details>\n"
+    )
+
+
+# -- decision diagnostics (gate and verdict) ----------------------------------------------------
+#
+# A BLOCK used to print one line: decision, score, coverage. Nothing said which
+# scanners or findings put the score there, so a red check could not be told
+# apart from a pipeline fault without downloading the artifact. These helpers
+# only *describe* the report; they never influence the decision or exit code.
+
+SEVERITY_ORDER = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def _clean(value: Any, limit: int = 120) -> str:
+    """One printable line from untrusted text (finding labels, file paths, errors).
+
+    Scanner output is partly controlled by whoever wrote the scanned code: a file
+    name containing a newline would otherwise start a new log line, and a line
+    beginning with ``::`` is a GitHub Actions workflow command.
+    """
+
+    text = _CONTROL_CHARS.sub(" ", "" if value is None else str(value)).strip()
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _number(value: Any) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _fmt(value: Any, digits: int = 2) -> str:
+    number = _number(value)
+    return "-" if number is None else f"{round(number, digits):g}"
+
+
+def _annotation(level: str, title: str, message: str) -> str:
+    """A GitHub Actions annotation line, with the runner's escaping applied."""
+
+    def escape(text: str, *, prop: bool = False) -> str:
+        text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        return text.replace(":", "%3A").replace(",", "%2C") if prop else text
+
+    return f"::{level} title={escape(title, prop=True)}::{escape(message)}"
+
+
+def _in_github_actions() -> bool:
+    return os.environ.get("GITHUB_ACTIONS") == "true"
+
+
+def _severity_text(breakdown: Any) -> str:
+    if not isinstance(breakdown, dict) or not breakdown:
+        return "-"
+    known = [s for s in SEVERITY_ORDER if breakdown.get(s)]
+    other = sorted(k for k in breakdown if k not in SEVERITY_ORDER and breakdown.get(k))
+    return ", ".join(f"{_clean(s, 20)} {breakdown[s]}" for s in (*known, *other))
+
+
+def _category_shares(report: dict[str, Any]) -> list[tuple[str, float, float]]:
+    """``[(category, raw_risk, share), ...]``, largest first."""
+
+    raw = (report.get("explanation") or {}).get("category_raw_risk") or {}
+    values = {str(k): _number(v) for k, v in raw.items() if _number(v) is not None} if isinstance(raw, dict) else {}
+    total = sum(values.values())
+    return sorted(((k, v, v / total if total else 0.0) for k, v in values.items()), key=lambda t: -t[1])
+
+
+def _contributors(report: dict[str, Any], limit: int = 5) -> list[dict[str, Any]]:
+    items = (report.get("explanation") or {}).get("top_contributors") or []
+    return [c for c in items if isinstance(c, dict)][:limit]
+
+
+def decision_reasons(report: dict[str, Any]) -> list[str]:
+    """Why the assessment reached its decision, as indented log lines."""
+
+    coverage = report.get("coverage") or {}
+    thresholds = report.get("thresholds") or {}
+    ctx = report.get("context") or {}
+    lines = [
+        f"  XPRisk decision   {_clean(report.get('decision'), 20)} (score band {_clean(report.get('score_decision'), 20)}, "
+        f"gate decision {_clean(report.get('gate_decision'), 20)})",
+        f"  risk score        {_fmt(report.get('risk_score'))} / 100  (SAFE below {_fmt(thresholds.get('safe'))}, "
+        f"BLOCK at {_fmt(thresholds.get('warning'))} or above)",
+        f"  context           {_clean(ctx.get('environment'), 30)} / {_clean(ctx.get('exposure'), 30)} / "
+        f"{_clean(ctx.get('change_status'), 30)}",
+        f"  coverage          {_clean(coverage.get('level'), 20)}  completed: "
+        f"{', '.join(_clean(s, 30) for s in coverage.get('completed') or []) or '-'}  "
+        f"incomplete: {', '.join(_clean(s, 60) for s in incomplete_names(coverage)) or '-'}",
+    ]
+    derivation = (report.get("explanation") or {}).get("derivation") or []
+    if derivation:
+        lines.append("  score derivation:")
+        for step_ in derivation:
+            if isinstance(step_, dict):
+                lines.append(f"    {_clean(step_.get('step'), 20):<17} {_clean(step_.get('expression'), 110)}"
+                             f"  = {_fmt(step_.get('value'), 4)}")
+    origins = report.get("data_origins") or {}
+    lines.append("  scanners:")
+    for name, info in sorted((report.get("scanners") or {}).items()):
+        info = info if isinstance(info, dict) else {}
+        status = info.get("api_status") or info.get("status")
+        found = info.get("parsed_findings")
+        extra = f"  ({_clean(info.get('error'), 100)})" if info.get("error") else ""
+        lines.append(f"    {_clean(name, 12):<10} {_clean(status, 16):<14} {_clean(origins.get(name, '-'), 10):<8} "
+                     f"{'-' if found is None else _clean(found, 10)} findings{extra}")
+    lines.append(f"  findings          {_clean(report.get('finding_count'), 10)}  "
+                 f"({_severity_text(report.get('severity_breakdown'))})")
+    shares = _category_shares(report)
+    if shares:
+        lines.append("  raw risk by category  " + ", ".join(
+            f"{_clean(k, 20)} {_fmt(v, 1)} ({p:.1%})" for k, v, p in shares))
+    contributors = _contributors(report)
+    if contributors:
+        lines.append("  most influential findings:")
+        for c in contributors:
+            share = _number(c.get("share_of_total"))
+            lines.append(
+                f"    {_clean(c.get('rank'), 4):>2}. {_clean(c.get('label'), 60)}  {_clean(c.get('severity'), 10)} "
+                f"{_clean(c.get('category'), 12)} {_clean(c.get('tool'), 12)}  raw {_fmt(c.get('raw_risk'))}"
+                f"{'' if share is None else f' ({share:.1%} of total)'}  at {_clean(c.get('location'), 80) or '-'}")
+    recommendation = report.get("recommendation") or {}
+    if recommendation.get("action"):
+        lines.append(f"  action            {_clean(recommendation.get('action'), 200)}")
+    for reason in report.get("gate_reasons") or []:
+        lines.append(f"  gate rule         {_clean(reason, 200)}")
+    if _number(report.get("risk_score")) is not None and _number(report.get("risk_score")) >= 100:
+        lines.append("  note              the score is saturated at 100 (documented model limitation): "
+                     "the findings exceed what the scale can rank, so fixing a few will not move it")
+    return [scrub(line) for line in lines]
+
+
+def decision_headline(report: dict[str, Any], decision: str) -> str:
+    """One line for an annotation: decision, score, coverage and the main driver."""
+
+    coverage = report.get("coverage") or {}
+    parts = [f"XPRisk {decision}: assessment #{_clean(report.get('deployment_id'), 12)}, "
+             f"risk score {_fmt(report.get('risk_score'))}/100, coverage {_clean(coverage.get('level'), 10)}, "
+             f"{_clean(report.get('finding_count'), 10)} findings ({_severity_text(report.get('severity_breakdown'))})"]
+    shares = _category_shares(report)
+    if shares:
+        parts.append(f"dominant category {_clean(shares[0][0], 20)} ({shares[0][2]:.0%} of raw risk)")
+    contributors = _contributors(report, 1)
+    if contributors:
+        top = contributors[0]
+        parts.append(f"top finding {_clean(top.get('label'), 60)} ({_clean(top.get('severity'), 10)}, "
+                     f"{_clean(top.get('tool'), 12)})")
+    return scrub("; ".join(parts))
+
+
+def _md_cell(value: Any, limit: int = 80) -> str:
+    return _clean(value, limit).replace("|", "\\|").replace("`", "'") or "-"
+
+
+def gate_markdown(report: dict[str, Any], decision: str, code: int) -> str:
+    """The gate's step summary: the decision and the reasons behind it."""
+
+    rows = "\n".join(
+        f"| {_md_cell(c.get('rank'), 4)} | {_md_cell(c.get('label'), 60)} | {_md_cell(c.get('severity'), 10)} "
+        f"| {_md_cell(c.get('category'), 12)} | {_md_cell(c.get('tool'), 12)} | {_fmt(c.get('raw_risk'))} "
+        f"| {_md_cell(c.get('location'), 60)} |"
+        for c in _contributors(report, 10)
+    )
+    table = (f"| # | Finding | Severity | Category | Tool | Raw risk | Location |\n"
+             f"|---|---|---|---|---|---|---|\n{rows}\n\n") if rows else ""
+    reasons = "\n".join(line[2:] for line in decision_reasons(report)).replace("```", "'''")
+    return scrub(
+        f"## XPRisk deployment gate: {decision} (exit {code})\n\n"
+        f"{_md_cell(decision_headline(report, decision), 400)}\n\n"
+        f"{table}<details><summary>Full reasoning</summary>\n\n```text\n{reasons}\n```\n\n</details>\n"
     )
 
 
@@ -757,7 +962,7 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
         check_expected(inputs, expect)
         body = build_request(
             inputs, data_origin=args.data_origin, environment=args.environment, exposure=args.exposure,
-            change_status=args.change_status, branch=args.branch, commit_id=args.commit,
+            change_status=args.change_status, branch=args.branch, commit_id=args.commit, project=args.project,
         )
         if args.api_url:
             client, transport = http_client(args.api_url, args.timeout), "http"
@@ -922,8 +1127,15 @@ def cmd_gate(args: argparse.Namespace) -> int:
     except OperationalError as exc:
         _err(f"gate: {exc}")
         print(f"XPRisk gate: OPERATIONAL ERROR - fails closed (exit {EXIT_ERROR})")
+        print(f"  reason: {_clean(scrub(str(exc)), 300)}")
+        if _in_github_actions():
+            print(_annotation("error", "XPRisk gate: operational error",
+                              f"fails closed (exit {EXIT_ERROR}): {_clean(scrub(str(exc)), 300)}"))
         try:
             write_github_output(args.github_output, {"decision": "ERROR", "exit_code": EXIT_ERROR})
+            _append_summary(args.summary_markdown,
+                            f"## XPRisk deployment gate: OPERATIONAL ERROR (exit {EXIT_ERROR})\n\n"
+                            f"{_md_cell(scrub(str(exc)), 300)}\n\nThe gate fails closed.\n")
         except (OSError, OperationalError):
             pass
         return EXIT_ERROR
@@ -942,12 +1154,35 @@ def cmd_gate(args: argparse.Namespace) -> int:
         # Approval is enforced by the protected Environment on the next job,
         # not by this exit code; the decision travels as an output.
         code = EXIT_SAFE
+    # Diagnostics describe the decision; they must never change it. A report
+    # that passed validation but has an odd optional field still gates normally.
     try:
-        write_github_output(args.github_output, {"decision": decision, "exit_code": DECISION_EXIT[decision]})
+        for line in decision_reasons(report):
+            print(line)
+        if _in_github_actions():
+            level = {"SAFE": "notice", "WARNING": "warning", "BLOCK": "error"}[decision]
+            print(_annotation(level, f"XPRisk gate: {decision}", decision_headline(report, decision)))
+        _append_summary(args.summary_markdown, gate_markdown(report, decision, code))
+    except Exception as exc:  # noqa: BLE001 - diagnostics are best effort by design
+        _err(f"gate: diagnostics unavailable ({exc.__class__.__name__}); the decision above stands")
+    try:
+        write_github_output(args.github_output, {
+            "decision": decision,
+            "exit_code": DECISION_EXIT[decision],
+            "risk_score": _fmt(report.get("risk_score")) if _number(report.get("risk_score")) is not None else "",
+            "deployment_id": report["deployment_id"] if isinstance(report.get("deployment_id"), int) else "",
+            "coverage": (report.get("coverage") or {}).get("level", ""),
+        })
     except (OSError, OperationalError) as exc:
         _err(f"gate: could not write outputs: {exc}")
         return EXIT_ERROR
     return code
+
+
+def _append_summary(path: str | None, text: str) -> None:
+    if path:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(text)
 
 
 def decide_verdict(gate_result: str, decision: str, approval_result: str) -> tuple[int, str]:
@@ -956,6 +1191,9 @@ def decide_verdict(gate_result: str, decision: str, approval_result: str) -> tup
     if gate_result != "success":
         if decision == "BLOCK":
             return EXIT_BLOCK, "BLOCK: the gate stopped the deployment"
+        if gate_result == "skipped":
+            return EXIT_ERROR, ("the gate did not run (the tests or the XPRisk evaluation did not succeed); "
+                                "failing closed")
         return EXIT_ERROR, f"the gate job did not succeed (result {gate_result or 'unknown'}); failing closed"
     if decision == "SAFE":
         return EXIT_SAFE, "SAFE: no approval needed"
@@ -971,6 +1209,37 @@ def decide_verdict(gate_result: str, decision: str, approval_result: str) -> tup
 def cmd_verdict(args: argparse.Namespace) -> int:
     code, message = decide_verdict(args.gate_result, args.decision, args.approval_result)
     print(f"XPRisk verdict: {message} (exit {code})")
+    # Inputs arrive from job outputs; print them as plain single-line values only.
+    decision = _clean(args.decision, 20) or "none (the gate recorded no decision)"
+    detail = []
+    if _clean(args.assessment_id, 20):
+        detail.append(f"assessment #{_clean(args.assessment_id, 20)}")
+    if _clean(args.risk_score, 20):
+        detail.append(f"risk score {_clean(args.risk_score, 20)}/100")
+    if _clean(args.coverage, 20):
+        detail.append(f"coverage {_clean(args.coverage, 20)}")
+    approval = _clean(args.approval_result, 20) or "unknown"
+    if args.decision != "WARNING" and approval == "skipped":
+        approval += " (no approval needed)"
+    allowed = code == EXIT_SAFE
+    lines = [
+        f"  policy result     {decision}" + (f"  ({', '.join(detail)})" if detail else ""),
+        f"  gate job          {_clean(args.gate_result, 20) or 'unknown'}",
+        f"  approval job      {approval}",
+        f"  deployment        {'allowed' if allowed else 'NOT allowed'}",
+    ]
+    for line in lines:
+        print(line)
+    if _in_github_actions():
+        print(_annotation("notice" if allowed else "error", f"XPRisk verdict: exit {code}",
+                          f"{message}; policy result {decision}" + (f" ({', '.join(detail)})" if detail else "")))
+    try:
+        _append_summary(args.summary_markdown,
+                        f"## XPRisk verdict: {'deployment allowed' if allowed else 'deployment NOT allowed'} "
+                        f"(exit {code})\n\n{_md_cell(message, 300)}\n\n```text\n"
+                        + "\n".join(line[2:] for line in lines) + "\n```\n")
+    except OSError as exc:
+        _err(f"verdict: could not write the summary ({exc}); the verdict above stands")
     return code
 
 
@@ -1117,6 +1386,8 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--change-status", default="new", choices=CHANGE_STATUSES)
     ev.add_argument("--branch", default="")
     ev.add_argument("--commit", default=None)
+    ev.add_argument("--project", default=os.environ.get("GITHUB_REPOSITORY") or None,
+                    help="repository/project for historical analytics; default: GITHUB_REPOSITORY")
     ev.add_argument("--api-url", default=None, help="send to a running API; default: run the endpoint in-process")
     ev.add_argument("--database-url", default=None, help="in-process only; default: DATABASE_URL")
     ev.add_argument("--timeout", type=float, default=120.0, help="HTTP timeout in seconds")
@@ -1145,12 +1416,18 @@ def build_parser() -> argparse.ArgumentParser:
                     help="exit 0 on WARNING (approval is enforced by a protected Environment job)")
     gt.add_argument("--allow-fixture", action="store_true", help="accept FIXTURE data outside production (demos)")
     gt.add_argument("--github-output", default=None)
+    gt.add_argument("--summary-markdown", default=None,
+                    help="append the decision and its reasons (e.g. $GITHUB_STEP_SUMMARY)")
     gt.set_defaults(func=cmd_gate)
 
     vd = sub.add_parser("verdict", help="combine the gate and approval job results")
     vd.add_argument("--gate-result", required=True)
     vd.add_argument("--decision", default="")
     vd.add_argument("--approval-result", default="")
+    vd.add_argument("--risk-score", default="", help="reported only; never affects the verdict")
+    vd.add_argument("--assessment-id", default="", help="reported only; never affects the verdict")
+    vd.add_argument("--coverage", default="", help="reported only; never affects the verdict")
+    vd.add_argument("--summary-markdown", default=None, help="append the verdict (e.g. $GITHUB_STEP_SUMMARY)")
     vd.set_defaults(func=cmd_verdict)
 
     sq = sub.add_parser("sonarqube-issues", help="save a SonarQube project's open issues (token from SONAR_TOKEN)")

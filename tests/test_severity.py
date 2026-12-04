@@ -21,6 +21,9 @@ from risk_engine.severity import (  # noqa: E402
     SeverityWeights,
 )
 
+#: Test categories (README section 15): see `pytest -m <marker>`.
+pytestmark = [pytest.mark.unit]
+
 SEVERITY_ORDER = [
     Severity.INFO,
     Severity.LOW,

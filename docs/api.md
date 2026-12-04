@@ -3,14 +3,19 @@
 Phase 13. This is the hand-written companion to the auto-generated OpenAPI docs at
 `/docs`; it records the reasoning that a schema cannot.
 
-**Current surface: nine endpoints** (Sprint 4 completed Phase 13). A
-cross-deployment `GET /findings` search is still planned and returns `404`,
-which `test_planned_but_unbuilt_routes_return_404` asserts. Every endpoint is in
-the generated OpenAPI schema (`/openapi.json`, `/docs`), which
+**Current surface: eighteen endpoints** (Sprint 4 completed Phase 13; the
+cross-deployment `GET /findings` search followed; Phase 17 added the eight
+read-only `/analytics` endpoints). Every endpoint is in the
+generated OpenAPI schema (`/openapi.json`, `/docs`), which
 `test_openapi_lists_every_implemented_endpoint` checks path by path.
 
-**The API has no authentication.** Read [Security](#security) before running
-it anywhere but a developer machine.
+**Authentication is bearer tokens with `read`/`write` scopes**: `XPRISK_API_TOKEN`
+(one full-access token) and/or `XPRISK_API_TOKENS_FILE` (named, scoped, expiring
+tokens stored as digests, reloaded without a restart). Every endpoint except
+`GET /health` requires one. Without any credential only `APP_ENV` development or
+test start, unauthenticated with a warning; `production`, `staging` and anything
+else refuse to start. Read [Security](#security) before running the API
+anywhere but a developer machine.
 
 | Endpoint | Status | Purpose |
 |---|---|---|
@@ -23,7 +28,15 @@ it anywhere but a developer machine.
 | `GET /risk/{id}` | done | Stored score, both decisions, ranked per-finding contributions |
 | `GET /explanation/{id}` | done | Stored explanation and recommendation, rebuilt without rescoring |
 | `GET /trends` | done | Stored risk scores over time, by environment and branch |
-| `GET /findings` (all deployments) | planned | Cross-deployment finding search |
+| `GET /findings` | done | Stored findings across every deployment, paginated, filtered by tool, severity, category, deployment, environment, branch, stable id, rule and date |
+| `GET /analytics/overview` | done | Historical summary: comparison status, current lifecycle states, latest assessment |
+| `GET /analytics/findings/lifecycle` | done | Current lifecycle state of every tracked finding, with first/last seen, paginated |
+| `GET /analytics/findings/new` | done | NEW lifecycle events, newest first, paginated |
+| `GET /analytics/findings/resolved` | done | RESOLVED lifecycle events (absent from a complete, compatible later assessment) |
+| `GET /analytics/findings/recurring` | done | RECURRING lifecycle events (seen again after being resolved) |
+| `GET /analytics/risk-trends` | done | Score, base score, uplift, coverage and a change attributed only between compatible assessments |
+| `GET /analytics/scanners` | done | Per-scanner run statuses, lifecycle counts, severity and package/rule breakdowns |
+| `GET /analytics/assessments/{id}/comparison` | done | One assessment against its baseline or `?against=` another, or why they cannot be compared |
 
 ---
 
@@ -245,6 +258,37 @@ finding id scheme, and `links` to the findings, risk and explanation resources.
 `finding_uid` and the scanner's own `finding_id`, location, description and
 metadata (including `data_origin`).
 
+**`GET /findings`** — stored findings across every deployment. Each item is a
+`GET /deployments/{id}/findings` item plus the deployment it belongs to:
+`deployment_id`, `deployment_timestamp`, `environment`, `branch` (`null` when
+none was recorded) and the deployment's final `decision`. Ordered by
+deployment, newest first, then by finding id, so paging is stable. Query
+parameters (all optional, combined with AND): `tool`, `severity`, `category`,
+`deployment_id`, `environment` and `branch` (the deployment's; exact, and a
+deployment stored without a branch never matches), `finding_uid` (the stable
+finding id, exact), `rule` (the scanner's own `finding_id`, exact), `since` /
+`until` (the *deployment's* time, inclusive ISO 8601; a timestamp without an
+offset is UTC), `limit` (1–1000, default 100), `offset`. Because `finding_uid`
+is reproducible, filtering on it lists every assessment in which the same
+finding was recorded. An unknown `deployment_id` is an empty page, not a `404`:
+it is a filter, not a resource.
+
+```json
+{
+  "items": [
+    {
+      "id": 41, "finding_uid": "3f9a0c2e7b1d4a65", "tool": "GITLEAKS", "category": "SECRET",
+      "severity": "HIGH", "finding_id": "generic-api-key", "resource": null,
+      "file": "config/settings.py", "line": 12, "description": "Generic API Key",
+      "commit_id": null, "detected_at": null, "metadata": {"data_origin": "FIXTURE"},
+      "deployment_id": 2, "deployment_timestamp": "2026-12-03T15:04:11.512000Z",
+      "environment": "production", "branch": "main", "decision": "WARNING"
+    }
+  ],
+  "total": 1, "limit": 100, "offset": 0
+}
+```
+
 **`GET /risk/{id}`** — `risk_score`, `risk_score_unrounded`, `base_score`,
 `total_raw`, `score_decision`, `decision`, the context, uplift, thresholds,
 distance to the band edges, breakdowns, coverage, the settings snapshot, and
@@ -276,6 +320,9 @@ Every error body is `{"detail": "<message>"}`. Mapping is central
 
 | Status | When |
 |---|---|
+| `401` | A token is configured and the request has no valid `Authorization: Bearer <token>` header (`missing or invalid API token`, with `WWW-Authenticate: Bearer`). Never on `GET /health` |
+| `403` | Also: a valid token without the scope the method needs (`this token lacks the 'write' scope`) |
+| `429` | Too many failed authentications from this client; `Retry-After` gives the seconds to wait |
 | `404` | Unknown deployment id (`deployment 7 not found`), or a path that does not exist |
 | `405` | Wrong method, e.g. `GET /risk/evaluate` |
 | `409` | `GET /risk/{id}` or `GET /explanation/{id}` on a row stored before complete records: it cannot be rebuilt, and is not invented |
@@ -288,27 +335,109 @@ Every error body is `{"detail": "<message>"}`. Mapping is central
 
 ## Security
 
-- **No authentication or authorisation.** Every endpoint is open to anyone who
-  can reach the port, including `POST /scan` (which runs installed scanners
-  against a server-side path or image the caller names) and both write
-  endpoints. No API key or token scheme is offered, deliberately: a default
-  credential would look secure without being so. The OpenAPI description says
-  this, and the application logs a warning at startup when `APP_ENV` is
-  production. Run it on localhost or a trusted network, or put it behind a
-  reverse proxy that authenticates.
+This is **bearer-token authentication with scopes**. It is not JWT or OAuth, and
+there is no user database: a token is an opaque random string, and the server
+holds only its SHA-256 digest (`backend/app/security.py`).
+
+**Credentials** (either or both; no defaults):
+
+| Source | Gives | Rotation |
+|---|---|---|
+| `XPRISK_API_TOKEN` | One token named `env` with both scopes | Needs a restart |
+| `XPRISK_API_TOKENS_FILE` | Named tokens, each with scopes (`read`, `write`) and an optional `expires_at`, stored as SHA-256 digests | Re-read when the file changes: add, rotate and revoke without a restart |
+
+```json
+{"tokens": [
+  {"name": "dashboard", "sha256": "<64 hex>", "scopes": ["read"], "expires_at": "2027-06-30T00:00:00Z"},
+  {"name": "ci",        "sha256": "<64 hex>", "scopes": ["read", "write"]}
+]}
+```
+
+`python -m backend.app.security new-token --name dashboard --scope read --expires 2027-06-30T00:00:00Z`
+prints a new token once (stdout) and the entry to add (stderr). `... hash`
+prints the digest of a token read from stdin. A plain-text `token` key,
+duplicate names or digests, unknown keys or scopes, and malformed expiry dates
+are all refused.
+
+**Startup (fail closed):**
+
+| `APP_ENV` | No credential | Credential configured |
+|---|---|---|
+| `development`, `dev`, `local`, `test`, `testing` | Runs **unauthenticated**; warning logged and shown in the OpenAPI description | Enforced |
+| `production`, `staging`, anything else (typos included) | **Refuses to start** (`ApiTokenRequired`) | Enforced |
+
+A token file that is missing or invalid at startup also stops the application
+(`ApiAuthConfigError`), in every environment. If the file becomes unreadable or
+invalid later, its tokens stop working until it is fixed, and an error is
+logged. The previous set is deliberately not kept, so a botched edit cannot keep
+a revoked token alive. `XPRISK_API_TOKEN` is unaffected.
+
+**Per request**, on every endpoint except `GET /health`:
+
+| Response | When |
+|---|---|
+| `401` + `WWW-Authenticate: Bearer` | Missing header, another scheme, empty, unknown or **expired** token. The body is always `missing or invalid API token`, so a caller cannot tell an expired token from one that never existed |
+| `403` | Valid token without the scope: `read` for every `GET`, `write` for `POST /scan` and `POST /risk/evaluate` (`this token lacks the 'write' scope`) |
+| `429` + `Retry-After` | The client has failed authentication `XPRISK_AUTH_MAX_FAILURES` times (default 10) within `XPRISK_AUTH_FAILURE_WINDOW_SECONDS` (default 60). Until the window passes it is refused before any token is checked, valid or not. A successful authentication clears the count |
+
+The request never reaches the handler, so a refused write stores nothing.
+`/health` stays open for liveness probes, returns no assessment data and is
+never rate-limited. `/docs` and `/openapi.json` stay readable, and show the
+bearer scheme only when credentials are configured.
+
+- **Constant-time comparison.** The supplied token is hashed with SHA-256 and
+  compared with *every* configured digest using `hmac.compare_digest`, without
+  stopping at a match. Response time therefore reveals neither which token
+  matched, nor how much of a guess was right, nor any token's length.
+- **Audit log.** The `xprisk.audit` logger records every decision: `auth ok` at
+  INFO and refusals at WARNING. Each entry has the token's **name**, the method,
+  the path (never the query string) and the client address. A refusal also gives
+  the reason: `missing`, `unknown`, `expired`, `scope` or `rate-limited`. Token
+  values and digests are never logged, echoed or put in the OpenAPI schema.
+  Route the logger to durable storage if you need a lasting record; the
+  application keeps none itself.
+- **Clients.** The CLI (`--api-url`, and the in-process application it builds by
+  default) and the dashboard send `XPRISK_API_TOKEN` as the bearer header when
+  it is set. Give each client its own named token from the file, with only the
+  scopes it needs: the dashboard needs `read` plus `write` for its submission
+  view, and a CI job that evaluates and reads back needs both. The dashboard
+  explains a `401`, `403` or `429`.
+- **TLS.** The application does not terminate TLS itself. Tokens are bearer
+  credentials and must not cross a network in clear text. Either let uvicorn
+  serve HTTPS
+  (`python -m uvicorn backend.app.main:app --ssl-keyfile key.pem --ssl-certfile cert.pem`)
+  or put a TLS-terminating reverse proxy in front. Behind a proxy, start uvicorn
+  with `--proxy-headers --forwarded-allow-ips <proxy address>`. Without it, every
+  client appears to come from the proxy's address, and the failure limit then
+  applies to all clients together.
+- **Limits of the failure limit.** It counts per client address and per
+  process, in memory. It resets on restart and is not shared between
+  replicas, and an attacker who controls many addresses gets that many
+  allowances. A 256-bit random token makes guessing infeasible regardless; the
+  limit stops noisy attempts and leaves an audit trail.
 - **Fixture paths are confined** to `fixtures/` and disabled in production (above).
 - **Live scan targets are not confined.** `gitleaks_target`, `checkov_path`,
   `gitleaks_config` and `trivy_image` are passed to the scanners as given, so a
-  caller can point a scanner at any directory the server can read. That is the
-  endpoint's purpose, and the reason the API must not be exposed without
-  authentication.
-- **No request size limit or rate limit** is enforced by the application.
+  token holder can point a scanner at any directory the server can read. That is
+  the endpoint's purpose, and the reason the API must never run without a token
+  where untrusted clients can reach it.
+- **No request size limit or general rate limit** is enforced by the
+  application; only failed authentications are limited (above).
   `POST /risk/evaluate` accepts whole scanner reports in memory; put a body-size
   limit in the reverse proxy.
 - **Errors are sanitised**: 500 and 503 bodies carry an exception class name,
   never a message, path, URL or SQL.
 
 ---
+
+### CORS
+
+Browser JavaScript may call the API only from origins listed in `CORS_ORIGINS`
+(comma-separated; default `http://localhost:8501`). A `*` entry is ignored, and
+credentials mode is off because authentication is a Bearer header. CORS answers
+preflight requests but never replaces the token check: a cross-origin request
+without a valid token is still 401. The dashboard calls the API server-side and
+needs no CORS entry.
 
 ## `GET /health`
 
@@ -383,30 +512,69 @@ with clients, the enum is the contract with the risk model.
 
 ---
 
+## Historical analytics (`/analytics`, Phase 17)
+
+Eight read-only `GET` endpoints over the finding lifecycle. They need the `read`
+scope when authentication is configured (a `write`-only token is refused with
+403), and are checked route by route by `test_analytics_requires_a_valid_read_token`.
+The rules, states, storage and limitations are in
+[`historical-analytics.md`](historical-analytics.md); in brief:
+
+- Record the project: `"project": "owner/repo"` on `POST /scan` or
+  `POST /risk/evaluate` (CLI `--project`, default `GITHUB_REPOSITORY`). Without
+  it an assessment is stored but never compared. `GET /deployments` and
+  `GET /deployments/{id}` return `project`; `GET /deployments?project=` filters.
+- Only complete (FULL coverage), compatible assessments of one
+  `(project, branch, environment, source)` history with the same scanners and
+  REAL/FIXTURE origin are compared. Anything else is `NOT_COMPARABLE` with its
+  reasons, and its findings are `UNKNOWN`.
+- Each request first processes stored assessments that have not been processed
+  (derived rows only; no assessment changes).
+- Pagination: `limit` 1-1000 (default 100), `offset`. Invalid values are 422;
+  an unknown assessment in `/analytics/assessments/{id}/comparison` is 404.
+
+```json
+GET /analytics/findings/resolved?project=acme/app
+{
+  "state": "RESOLVED", "total": 1, "limit": 100, "offset": 0, "by_tool": {"GITLEAKS": 1},
+  "items": [{
+    "deployment_id": 2, "timestamp": "2026-03-02T00:00:00Z", "project": "acme/app", "branch": "main",
+    "environment": "staging", "tool": "GITLEAKS", "finding_uid": "xprisk-…", "state": "RESOLVED",
+    "data_origin": "REAL", "severity": "HIGH", "category": "SECRET", "rule": "generic-api-key",
+    "resource": "app/settings.env", "package": null, "baseline_deployment_id": 1,
+    "reason": "absent from complete assessment 2"
+  }]
+}
+```
+
 ## What is not here
 
 Stated plainly, because a documented endpoint that does not exist is worse than
 an undocumented one — an earlier README revision listed four of these as though
 they worked, and every one of them returned `404`.
 
-- **No authentication.** See [Security](#security). Real deployment needs it,
-  because `POST /scan` executes local tools against a caller-supplied path.
+- **No per-user identity provider.** Tokens are named per client, not tied to
+  people: no login, no SSO, JWT or OAuth, no roles beyond the `read` and `write`
+  scopes, and no audit store of its own (the `xprisk.audit` log is the record).
+  Development and test still run unauthenticated when no credential is set. See
+  [Security](#security).
 - **No dry-run evaluation.** `POST /risk/evaluate` always persists. Scoring
   without storing is `risk_engine.engine.RiskEngine.assess` in-process.
-- **No cross-deployment finding search.** Findings are read per deployment
-  (`GET /deployments/{id}/findings`); `GET /findings` is planned.
-- **No new-vs-resolved comparison between deployments.** Stable finding ids make
-  it possible; the endpoint does not exist yet.
-- **No request size or rate limiting** in the application itself.
+- **No proof of remediation.** The `/analytics` lifecycle compares scanner output
+  between compatible, complete assessments only; RESOLVED does not prove a fix.
+  Assessments stored without a `project` (all rows before migration `0005`) are
+  never compared. See [`historical-analytics.md`](historical-analytics.md).
+- **No request size or rate limiting** of authenticated traffic in the application itself; only failed authentications are limited (429).
 - **One CI/CD consumer, in-process.** The CLI (`backend/app/cli.py`, Sprint 6)
   calls `POST /risk/evaluate` (and `GET /risk/{id}`) on the application built in
-  its own process, so the GitHub Actions pipeline never exposes this
-  unauthenticated API on a port. `--api-url` sends the same requests to a
+  its own process, so the GitHub Actions pipeline never exposes the API on a
+  port. `--api-url` sends the same requests to a
   running server instead. See [`ci-cd.md`](ci-cd.md).
 
 ## Related
 
 - [`risk-model.md`](risk-model.md) — the scoring this endpoint exposes
 - [`architecture.md`](architecture.md) — layering and dependency rules
+- [`historical-analytics.md`](historical-analytics.md) — finding lifecycle and compatibility rules (Phase 17)
 - README §17 — a runnable example request
 - `tests/test_scan_endpoint.py` — the contract as executable assertions

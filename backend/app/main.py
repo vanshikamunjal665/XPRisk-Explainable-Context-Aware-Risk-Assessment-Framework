@@ -9,9 +9,12 @@ with the architecture documented in ``backend/app/__init__.py``:
                       database is unreachable; it only *reports* database
                       status, it never crashes on it.
 
-Routers under ``backend/app/api/`` will be mounted here as the later phases
-implement them. Nothing in this file performs scanning, normalization,
-risk scoring or explanation.
+The routers under ``backend/app/api/`` are mounted here. When credentials are
+configured (``XPRISK_API_TOKEN`` and/or ``XPRISK_API_TOKENS_FILE``) each is
+mounted behind the bearer-token check; outside development and test without
+credentials ``create_app`` raises instead of building an open API
+(:mod:`backend.app.security`). Nothing in this file performs scanning,
+normalization, risk scoring or explanation.
 
 Configuration
 -------------
@@ -43,20 +46,28 @@ from typing import Any
 
 import logging
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
+from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.api.deployments import router as deployments_router
 from backend.app.api.explanations import router as explanations_router
+from backend.app.api.analytics import router as analytics_router
+from backend.app.api.findings import router as findings_router
 from backend.app.api.risk import router as risk_router
 from backend.app.api.scan import router as scan_router
 from backend.app.api.trends import router as trends_router
 from backend.app.config import AppSettings, get_app_settings
 from backend.app.dependencies import get_scan_service as _get_scan_service
+from backend.app.security import (  # noqa: F401 - UNAUTHENTICATED_NOTICE is re-exported
+    AUTHENTICATED_NOTICE,
+    UNAUTHENTICATED_NOTICE,
+    build_authenticator,
+    require_api_token,
+)
 from backend.app.services.deployment_service import DeploymentNotFound, DeploymentService
 from backend.app.services.scan_service import (
-    PRODUCTION_ENVIRONMENTS,
     FixtureAccessError,
     MalformedReportError,
     ScanService,
@@ -65,12 +76,11 @@ from backend.app.services.storage_service import IncompleteAssessmentRecord
 
 logger = logging.getLogger(__name__)
 
-#: Shown in OpenAPI and logged at startup in production. The API has no
-#: authentication; see docs/api.md, "Security".
-UNAUTHENTICATED_NOTICE = (
-    "This API has no authentication or authorisation. Run it only on a trusted "
-    "network or behind an authenticating reverse proxy; it must not be exposed "
-    "to the internet as-is."
+#: Every router except /health. Each is mounted behind require_api_token when
+#: credentials are configured (backend/app/security.py; docs/api.md, "Security").
+PROTECTED_ROUTERS = (
+    scan_router, risk_router, deployments_router, findings_router, explanations_router, trends_router,
+    analytics_router,
 )
 
 
@@ -167,17 +177,37 @@ def create_app(
     """
 
     resolved = settings or get_app_settings()
+    # Raises ApiTokenRequired when APP_ENV is not development/test and no credential
+    # is configured, and ApiAuthConfigError for an unusable token file: such an
+    # application is never built, so it can never serve a request.
+    authenticator = build_authenticator(resolved)
     application = FastAPI(
         title=resolved.app_name,
-        version="0.2.0",
+        version="0.3.0",
         description=(
             "Explainable, context-aware deployment risk assessment.\n\n"
-            f"**Security:** {UNAUTHENTICATED_NOTICE}"
+            f"**Security:** {AUTHENTICATED_NOTICE if authenticator else UNAUTHENTICATED_NOTICE}"
         ),
     )
     application.state.settings = resolved
-    if resolved.app_env.strip().lower() in PRODUCTION_ENVIRONMENTS:
-        logger.warning("APP_ENV=%s: %s", resolved.app_env, UNAUTHENTICATED_NOTICE)
+    application.state.authenticator = authenticator
+    # CORS only matters to browser JavaScript calling the API directly (the
+    # dashboard calls it server-side). Origins must be listed explicitly: a "*"
+    # entry is ignored. Credentials mode stays off because authentication is a
+    # Bearer header, never a cookie. CORS does not replace or bypass the token
+    # check on any route.
+    origins = [o for o in resolved.cors_origin_list if o != "*"]
+    if len(origins) != len(resolved.cors_origin_list):
+        logger.warning("CORS_ORIGINS contains '*', which is ignored; list the allowed origins explicitly")
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+    if authenticator is None:
+        logger.warning("APP_ENV=%s: %s", resolved.app_env.strip(), UNAUTHENTICATED_NOTICE)
 
     if scan_service is not None:
         application.state.scan_service = scan_service
@@ -194,11 +224,9 @@ def create_app(
             "database": _database_status(resolved),
         }
 
-    application.include_router(scan_router)
-    application.include_router(risk_router)
-    application.include_router(deployments_router)
-    application.include_router(explanations_router)
-    application.include_router(trends_router)
+    guard = [Depends(require_api_token)] if authenticator is not None else []
+    for router in PROTECTED_ROUTERS:
+        application.include_router(router, dependencies=guard)
     return application
 
 

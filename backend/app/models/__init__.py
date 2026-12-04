@@ -27,6 +27,13 @@ silently rewrite history. Persisting the contribution breakdown keeps every
 past assessment auditable, which is a stated objective of the project.
 """
 
-__all__ = ["Deployment", "Finding", "RiskFactor"]
+__all__ = ["AssessmentComparison", "Deployment", "Finding", "FindingHistory", "FindingLifecycleEvent", "RiskFactor"]
 
-from backend.app.models.models import Deployment, Finding, RiskFactor  # noqa: E402,F401
+from backend.app.models.models import (  # noqa: E402,F401
+    AssessmentComparison,
+    Deployment,
+    Finding,
+    FindingHistory,
+    FindingLifecycleEvent,
+    RiskFactor,
+)

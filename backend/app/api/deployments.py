@@ -48,6 +48,7 @@ def list_deployments(
     decision: DecisionName | None = Query(None, description="Final decision"),
     branch: str | None = Query(None, max_length=255, description="Exact branch name, as recorded"),
     source: SourceName | None = Query(None, description="scan or evaluate"),
+    project: str | None = Query(None, min_length=1, max_length=255, description="Exact project, as recorded"),
     since: datetime | None = Query(None, description="Inclusive lower bound, ISO 8601; naive = UTC"),
     until: datetime | None = Query(None, description="Inclusive upper bound, ISO 8601; naive = UTC"),
     limit: int = Query(50, ge=1, le=MAX_DEPLOYMENT_PAGE),
@@ -58,7 +59,7 @@ def list_deployments(
 
     check_range(since, until)
     return DeploymentPage(**service.list_deployments(
-        environment=environment, decision=decision, branch=branch, source=source,
+        environment=environment, decision=decision, branch=branch, source=source, project=project,
         since=since, until=until, limit=limit, offset=offset,
     ))
 

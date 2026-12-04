@@ -87,6 +87,7 @@ def checkov_ok():
 
 # -- selection ---------------------------------------------------------------
 
+@pytest.mark.unit
 def test_only_gitleaks():
     svc = make_service(gitleaks=FakeScanner("gitleaks", gitleaks_ok()))
     out = svc.collect(gitleaks=True, gitleaks_target=".")
@@ -95,6 +96,7 @@ def test_only_gitleaks():
     assert len(out.findings["gitleaks"]) == 2
 
 
+@pytest.mark.unit
 def test_only_trivy():
     svc = make_service(trivy=FakeScanner("trivy", trivy_ok()))
     out = svc.collect(trivy=True, trivy_image="img:1")
@@ -102,6 +104,7 @@ def test_only_trivy():
     assert out.findings["trivy"][0].vulnerability_id == "CVE-1"
 
 
+@pytest.mark.unit
 def test_only_checkov():
     svc = make_service(checkov=FakeScanner("checkov", checkov_ok()))
     out = svc.collect(checkov=True, checkov_path="iac")
@@ -109,6 +112,7 @@ def test_only_checkov():
     assert len(out.findings["checkov"]) == 5
 
 
+@pytest.mark.unit
 def test_only_sonarqube():
     res = ScannerResult("sonarqube", ScannerStatus.SUCCESS, DataOrigin.REAL, "u/p",
                         findings=[SonarQubeFinding(rule="r")])
@@ -118,6 +122,7 @@ def test_only_sonarqube():
     assert out.findings["sonarqube"][0].rule == "r"
 
 
+@pytest.mark.unit
 def test_multiple_subsets():
     svc = make_service(
         gitleaks=FakeScanner("gitleaks", gitleaks_ok()),
@@ -134,6 +139,7 @@ def test_multiple_subsets():
     assert set(out.results) == {"gitleaks", "trivy", "checkov", "sonarqube"}
 
 
+@pytest.mark.unit
 def test_none_selected_returns_empty():
     svc = make_service()
     out = svc.collect()
@@ -143,6 +149,7 @@ def test_none_selected_returns_empty():
 
 # -- status preservation -----------------------------------------------------
 
+@pytest.mark.unit
 def test_no_findings_is_not_error():
     svc = make_service(trivy=FakeScanner("trivy", ScannerResult("trivy", ScannerStatus.NO_FINDINGS, DataOrigin.REAL, "i")))
     out = svc.collect(trivy=True, trivy_image="i")
@@ -151,6 +158,7 @@ def test_no_findings_is_not_error():
     assert "trivy" not in out.errors
 
 
+@pytest.mark.unit
 def test_unavailable_preserves_others():
     svc = make_service(
         gitleaks=FakeScanner("gitleaks", gitleaks_ok()),
@@ -162,6 +170,7 @@ def test_unavailable_preserves_others():
     assert len(out.findings["gitleaks"]) == 2
 
 
+@pytest.mark.unit
 def test_failed_preserves_successful_findings():
     svc = make_service(
         checkov=FakeScanner("checkov", checkov_ok()),
@@ -173,6 +182,7 @@ def test_failed_preserves_successful_findings():
     assert len(out.findings["checkov"]) == 5
 
 
+@pytest.mark.unit
 def test_malformed_not_silently_successful():
     svc = make_service(trivy=FakeScanner("trivy", ScannerResult("trivy", ScannerStatus.MALFORMED, DataOrigin.REAL, "i", error="invalid JSON")))
     out = svc.collect(trivy=True, trivy_image="i")
@@ -181,6 +191,7 @@ def test_malformed_not_silently_successful():
     assert out.errors["trivy"].status is ScannerStatus.MALFORMED
 
 
+@pytest.mark.unit
 def test_timeout_preserved():
     svc = make_service(sonarqube=FakeScanner("sonarqube", ScannerResult("sonarqube", ScannerStatus.TIMEOUT, DataOrigin.REAL, "u", error="request timed out")))
     out = svc.collect(sonarqube=True)
@@ -188,6 +199,7 @@ def test_timeout_preserved():
     assert "timed out" in out.errors["sonarqube"].error
 
 
+@pytest.mark.unit
 def test_adapter_exception_is_captured_not_raised():
     svc = make_service(gitleaks=FakeScanner("gitleaks", exc=RuntimeError("boom")))
     out = svc.collect(gitleaks=True)
@@ -195,6 +207,7 @@ def test_adapter_exception_is_captured_not_raised():
     assert "boom" in out.errors["gitleaks"].error
 
 
+@pytest.mark.unit
 def test_fixture_origin_preserved():
     res = ScannerResult("gitleaks", ScannerStatus.SUCCESS, DataOrigin.FIXTURE, "<fixture>",
                         findings=[GitleaksFinding(rule_id="fx")])
@@ -204,12 +217,14 @@ def test_fixture_origin_preserved():
     assert out.findings["gitleaks"][0].rule_id == "fx"
 
 
+@pytest.mark.unit
 def test_real_origin_not_rewritten():
     svc = make_service(trivy=FakeScanner("trivy", trivy_ok()))
     out = svc.collect(trivy=True, trivy_image="i")
     assert out.results["trivy"].data_origin is DataOrigin.REAL
 
 
+@pytest.mark.unit
 def test_scanner_specific_fields_not_flattened():
     svc = make_service(
         gitleaks=FakeScanner("gitleaks", gitleaks_ok()),
@@ -227,6 +242,9 @@ def test_scanner_specific_fields_not_flattened():
         assert not hasattr(first, "normalized_type")
 
 
+@pytest.mark.unit
+@pytest.mark.fixture
+@pytest.mark.contract
 def test_fixture_mode_collection_with_real_adapters():
     """Manual-style fixture collection using the real adapter parsers."""
     svc = ScannerService()

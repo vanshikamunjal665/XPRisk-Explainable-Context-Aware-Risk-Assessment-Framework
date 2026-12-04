@@ -53,12 +53,15 @@ def seed_at(storage, when: datetime, *, environment="development", branch="", de
 # -- GET /deployments ---------------------------------------------------------------
 
 
+@pytest.mark.integration
 def test_an_empty_database_lists_nothing(api):
     response = api.get("/deployments")
     assert response.status_code == 200
     assert response.json() == {"items": [], "total": 0, "limit": 50, "offset": 0}
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_listed_deployments_match_what_was_stored(api):
     first = scan(api, gitleaks=SECRETS, branch="main", commit_id="abc")
     second = scan(api, environment="production", exposure="internet-facing", checkov=CHECKOV)
@@ -81,11 +84,14 @@ def test_listed_deployments_match_what_was_stored(api):
     assert datetime.fromisoformat(newest["timestamp"]).tzinfo is not None
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_an_unrecorded_branch_is_null_not_invented(api):
     scan(api, gitleaks=SECRETS)
     assert api.get("/deployments").json()["items"][0]["branch"] is None
 
 
+@pytest.mark.integration
 def test_pagination_walks_every_row_exactly_once(api, migrated_storage):
     base = datetime(2026, 1, 1, tzinfo=timezone.utc)
     ids = [seed_at(migrated_storage, base + timedelta(hours=i)).id for i in range(7)]
@@ -99,15 +105,19 @@ def test_pagination_walks_every_row_exactly_once(api, migrated_storage):
     assert api.get("/deployments", params={"offset": 50}).json()["items"] == []
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("limit", [0, -1, 201])
 def test_page_size_is_bounded(api, limit):
     assert api.get("/deployments", params={"limit": limit}).status_code == 422
 
 
+@pytest.mark.integration
 def test_negative_offset_is_rejected(api):
     assert api.get("/deployments", params={"offset": -1}).status_code == 422
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_filter_by_environment_and_decision(api):
     dev = scan(api, gitleaks=SECRETS_CLEAN)
     prod = scan(api, environment="production", exposure="internet-facing", gitleaks=SECRETS)
@@ -123,6 +133,8 @@ def test_filter_by_environment_and_decision(api):
     assert both["total"] == 0 and both["items"] == []
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_filter_by_branch_and_source(api):
     scan(api, gitleaks=SECRETS, branch="main")
     scan(api, gitleaks=SECRETS, branch="feature/x")
@@ -131,6 +143,7 @@ def test_filter_by_branch_and_source(api):
     assert api.get("/deployments", params={"source": "evaluate"}).json()["total"] == 0
 
 
+@pytest.mark.integration
 def test_filter_by_date_range(api, migrated_storage):
     base = datetime(2026, 3, 1, 12, tzinfo=timezone.utc)
     rows = [seed_at(migrated_storage, base + timedelta(days=d)).id for d in range(5)]
@@ -144,12 +157,14 @@ def test_filter_by_date_range(api, migrated_storage):
     assert api.get("/deployments", params={"since": plus_two}).json()["total"] == 4
 
 
+@pytest.mark.integration
 def test_an_inverted_date_range_is_rejected(api):
     response = api.get("/deployments", params={"since": "2026-02-01T00:00:00Z", "until": "2026-01-01T00:00:00Z"})
     assert response.status_code == 422
     assert "since" in response.json()["detail"]
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(
     "params",
     [{"environment": "prod"}, {"decision": "MAYBE"}, {"since": "yesterday"}, {"source": "cron"}],
@@ -158,6 +173,8 @@ def test_invalid_filters_are_rejected(api, params):
     assert api.get("/deployments", params=params).status_code == 422
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_coverage_information_is_listed(api):
     from scanners.base import DataOrigin, ScannerResult, ScannerStatus
 
@@ -180,6 +197,8 @@ def test_coverage_information_is_listed(api):
 # -- GET /deployments/{id} ------------------------------------------------------------
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_the_detail_is_the_complete_stored_assessment(api, migrated_storage):
     body = scan(api, environment="staging", exposure="internet-facing", change_status="existing",
                 gitleaks=SECRETS, checkov=CHECKOV, branch="main", commit_id="c0ffee")
@@ -207,6 +226,7 @@ def test_the_detail_is_the_complete_stored_assessment(api, migrated_storage):
     }
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("path", ["/deployments/999999", "/deployments/999999/findings"])
 def test_an_unknown_id_is_404(api, path):
     response = api.get(path)
@@ -214,11 +234,13 @@ def test_an_unknown_id_is_404(api, path):
     assert response.json() == {"detail": "deployment 999999 not found"}
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("bad", ["0", "-3", "abc", "1.5", "99999999999999"])
 def test_a_malformed_id_is_rejected(api, bad):
     assert api.get(f"/deployments/{bad}").status_code in {404, 422}
 
 
+@pytest.mark.integration
 def test_a_pre_sprint_3_row_is_served_but_flagged_incomplete(api, migrated_storage):
     legacy = migrated_storage.create_deployment(environment="production", risk_score=80.0, decision="BLOCK")
     detail = api.get(f"/deployments/{legacy.id}").json()
@@ -231,6 +253,8 @@ def test_a_pre_sprint_3_row_is_served_but_flagged_incomplete(api, migrated_stora
 # -- GET /deployments/{id}/findings -------------------------------------------------------
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_findings_are_the_stored_findings(api, migrated_storage):
     body = scan(api, gitleaks=SECRETS, checkov=CHECKOV)
     page = api.get(f"/deployments/{body['deployment_id']}/findings").json()
@@ -242,6 +266,8 @@ def test_findings_are_the_stored_findings(api, migrated_storage):
     assert all(f["metadata"]["data_origin"] == "FIXTURE" for f in page["items"])
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_findings_paginate_a_large_deployment(api):
     body = scan(api, trivy=TRIVY)
     uids = []
@@ -253,6 +279,8 @@ def test_findings_paginate_a_large_deployment(api):
     assert len(uids) == len(set(uids)) == 651
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_findings_filters(api):
     body = scan(api, gitleaks=SECRETS, checkov=CHECKOV)
     url = f"/deployments/{body['deployment_id']}/findings"
@@ -267,12 +295,16 @@ def test_findings_filters(api):
     }
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 @pytest.mark.parametrize("params", [{"tool": "nmap"}, {"severity": "SEVERE"}, {"limit": 1001}, {"limit": 0}])
 def test_findings_reject_invalid_parameters(api, params):
     body = scan(api, gitleaks=SECRETS)
     assert api.get(f"/deployments/{body['deployment_id']}/findings", params=params).status_code == 422
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_a_clean_deployment_has_an_empty_findings_page(api):
     body = scan(api, gitleaks=SECRETS_CLEAN)
     page = api.get(f"/deployments/{body['deployment_id']}/findings").json()

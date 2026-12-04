@@ -20,6 +20,9 @@ from risk_engine.thresholds import (  # noqa: E402
     band_for_score,
 )
 
+#: Test categories (README section 15): see `pytest -m <marker>`.
+pytestmark = [pytest.mark.unit]
+
 
 def test_default_edges_match_the_configured_contract():
     assert DEFAULT_THRESHOLDS.safe == 30.0

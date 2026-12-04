@@ -15,6 +15,9 @@ from risk_engine.context import (
     resource_category_for,
 )
 
+#: Test categories (README section 15): see `pytest -m <marker>`.
+pytestmark = [pytest.mark.unit]
+
 
 @pytest.mark.parametrize("env", ["development", "staging", "production"])
 def test_all_environments_accepted(env):

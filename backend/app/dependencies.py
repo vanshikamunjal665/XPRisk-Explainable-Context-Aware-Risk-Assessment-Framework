@@ -18,6 +18,7 @@ from typing import Any
 from fastapi import Request
 
 from backend.app.config import AppSettings, get_app_settings
+from backend.app.services.analytics_service import AnalyticsService
 from backend.app.services.deployment_service import DeploymentService
 from backend.app.services.scan_service import FixturePolicy, ScanService
 from backend.app.services.storage_service import StorageService
@@ -68,4 +69,13 @@ def get_deployment_service(request: Request) -> DeploymentService:
     if service is None:
         service = DeploymentService(get_storage(request))
         state.deployment_service = service
+    return service
+
+
+def get_analytics_service(request: Request) -> AnalyticsService:
+    state = request.app.state
+    service = getattr(state, "analytics_service", None)
+    if service is None:
+        service = AnalyticsService(get_storage(request))
+        state.analytics_service = service
     return service

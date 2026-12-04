@@ -1,7 +1,7 @@
 """Read-side use cases over stored assessments (Sprint 4, Phase 13).
 
 Serves ``GET /deployments``, ``GET /deployments/{id}``,
-``GET /deployments/{id}/findings``, ``GET /risk/{id}``,
+``GET /deployments/{id}/findings``, ``GET /findings``, ``GET /risk/{id}``,
 ``GET /explanation/{id}`` and ``GET /trends``.
 
 Everything here is read from the database. Nothing runs a scanner, normalizes a
@@ -51,6 +51,7 @@ def _summary(dep: Any) -> dict[str, Any]:
         "timestamp": as_utc(dep.timestamp),
         "commit_id": dep.commit_id,
         "branch": _branch(dep.branch),
+        "project": dep.project,
         "environment": dep.environment,
         "exposure": dep.exposure,
         "change_status": dep.change_status,
@@ -101,9 +102,10 @@ class DeploymentService:
         until: datetime | None = None,
         limit: int = 50,
         offset: int = 0,
+        project: str | None = None,
     ) -> dict[str, Any]:
         rows, total = self._storage.query_deployments(
-            environment=environment, decision=decision, branch=branch, source=source,
+            environment=environment, decision=decision, branch=branch, source=source, project=project,
             since=since, until=until, limit=limit, offset=offset,
         )
         return {"items": [_summary(d) for d in rows], "total": total, "limit": limit, "offset": offset}
@@ -159,6 +161,27 @@ class DeploymentService:
         return {
             "deployment_id": deployment_id,
             "items": [_finding(r) for r in rows],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+
+    def search_findings(self, *, limit: int = 100, offset: int = 0, **filters: Any) -> dict[str, Any]:
+        """Stored findings across deployments. An unknown ``deployment_id`` is an empty page, not a 404."""
+
+        rows, total = self._storage.search_findings(limit=limit, offset=offset, **filters)
+        return {
+            "items": [
+                {
+                    **_finding(f),
+                    "deployment_id": d.id,
+                    "deployment_timestamp": as_utc(d.timestamp),
+                    "environment": d.environment,
+                    "branch": _branch(d.branch),
+                    "decision": d.decision,
+                }
+                for f, d in rows
+            ],
             "total": total,
             "limit": limit,
             "offset": offset,

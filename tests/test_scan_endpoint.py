@@ -92,6 +92,8 @@ def _post(client: TestClient, **overrides) -> dict:
 # -- the write path ----------------------------------------------------------
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_assessment_is_persisted(storage, client):
     """The regression this whole feature exists for."""
 
@@ -119,6 +121,8 @@ def test_assessment_is_persisted(storage, client):
     assert sum(f.contribution for f in factors) == pytest.approx(body["total_raw"])
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_risk_factors_store_raw_risk_not_share(storage, client):
     """The stored contribution must be reconstructible.
 
@@ -137,6 +141,8 @@ def test_risk_factors_store_raw_risk_not_share(storage, client):
     assert max(f.contribution for f in factors) > 1.0
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_a_clean_scan_still_records_a_deployment(storage, client):
     """Zero findings is a result, not a no-op.
 
@@ -164,6 +170,8 @@ def test_a_clean_scan_still_records_a_deployment(storage, client):
 # -- failing soft ------------------------------------------------------------
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_an_uninstalled_scanner_is_reported_not_raised(client):
     """Trivy is not installed in CI. The scan must still succeed."""
 
@@ -175,6 +183,7 @@ def test_an_uninstalled_scanner_is_reported_not_raised(client):
     assert body["errors"], "the failing tool must be described, not just counted"
 
 
+@pytest.mark.integration
 def test_an_internal_bug_becomes_a_sanitised_500(client, storage):
     """A fault in our own code must not leak a traceback to the caller.
 
@@ -210,6 +219,8 @@ def test_an_internal_bug_becomes_a_sanitised_500(client, storage):
     assert storage.list_deployments() == []
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_statuses_cover_every_selected_scanner(client):
     body = _post(client, trivy=True, checkov=True, checkov_path="infrastructure/scenarios/insecure",
                  fixtures={"gitleaks": GITLEAKS_FIXTURE, "checkov": CHECKOV_FIXTURE})
@@ -221,6 +232,7 @@ def test_statuses_cover_every_selected_scanner(client):
 # -- request validation ------------------------------------------------------
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(
     "context",
     [
@@ -240,6 +252,7 @@ def test_an_invalid_context_is_rejected_with_422(client, context):
     assert response.status_code == 422
 
 
+@pytest.mark.integration
 def test_an_omitted_context_falls_back_to_the_documented_default(client):
     """Absent is not the same as invalid: defaults must be accepted.
 
@@ -258,6 +271,7 @@ def test_an_omitted_context_falls_back_to_the_documented_default(client):
     }
 
 
+@pytest.mark.integration
 def test_an_unknown_field_is_rejected(client):
     """`extra="forbid"` stops a typo becoming a silently ignored flag."""
 
@@ -265,6 +279,7 @@ def test_an_unknown_field_is_rejected(client):
     assert response.status_code == 422
 
 
+@pytest.mark.integration
 def test_a_fixture_for_an_unselected_scanner_is_rejected(client):
     """The important one: fixtures must not be smuggled into a real scan."""
 
@@ -279,6 +294,7 @@ def test_a_fixture_for_an_unselected_scanner_is_rejected(client):
     assert "not selected" in response.text
 
 
+@pytest.mark.integration
 def test_scanners_default_to_off(client):
     """A bare request must not start executing four tools."""
 
@@ -290,6 +306,8 @@ def test_scanners_default_to_off(client):
 # -- context is applied ------------------------------------------------------
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_context_changes_the_persisted_row(client):
     """Same findings, different context, different stored result."""
 
@@ -306,6 +324,8 @@ def test_context_changes_the_persisted_row(client):
     assert rows["development"].internet_exposed is False
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_the_api_matches_the_dashboard_for_the_same_findings(client):
     """One source of truth for scoring.
 
@@ -333,6 +353,8 @@ def test_the_api_matches_the_dashboard_for_the_same_findings(client):
 # -- the service, without HTTP -----------------------------------------------
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_service_returns_a_full_outcome(service):
     outcome = service.assess(
         ScanRequest(
@@ -352,6 +374,7 @@ def test_service_returns_a_full_outcome(service):
     assert outcome.recommendation.action
 
 
+@pytest.mark.integration
 def test_scan_request_defaults_to_scanning_nothing(storage):
     """Defaults run nothing unless asked, and nothing examined is never SAFE.
 
@@ -368,6 +391,7 @@ def test_scan_request_defaults_to_scanning_nothing(storage):
     assert outcome.coverage["level"] == "NONE"
 
 
+@pytest.mark.integration
 def test_the_service_does_not_import_http(storage):
     """A service must stay usable from a script.
 
@@ -388,6 +412,7 @@ def test_the_service_does_not_import_http(storage):
 # -- documentation guards ----------------------------------------------------
 
 
+@pytest.mark.integration
 def test_openapi_documents_the_endpoint(client):
     paths = client.get("/openapi.json").json()["paths"]
     assert "/scan" in paths
@@ -395,10 +420,12 @@ def test_openapi_documents_the_endpoint(client):
     assert paths["/scan"]["post"]["responses"]["201"]
 
 
+@pytest.mark.integration
 def test_health_still_answers_alongside_the_router(client):
     assert client.get("/health").status_code == 200
 
 
+@pytest.mark.unit
 def test_the_development_database_is_no_longer_expected_to_be_empty():
     """The gap is closed, so the old assertion must not linger.
 
@@ -414,12 +441,14 @@ def test_the_development_database_is_no_longer_expected_to_be_empty():
     )
 
 
+@pytest.mark.unit
 def test_scan_service_is_exported():
     from backend.app.services import ScanService as Exported
 
     assert Exported is ScanService
 
 
+@pytest.mark.unit
 def test_the_service_module_is_not_empty_on_disk():
     """Guards the docstring claims against an accidental truncation."""
 
@@ -430,6 +459,8 @@ def test_the_service_module_is_not_empty_on_disk():
     assert "def assess" in source
 
 
+@pytest.mark.integration
+@pytest.mark.fixture
 def test_temporary_database_is_not_the_development_database(storage, client):
     """A test must never write to ``xprisk_dev.db``.
 

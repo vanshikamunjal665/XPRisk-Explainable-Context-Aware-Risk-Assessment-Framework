@@ -1,7 +1,7 @@
 """Schemas for the deployment read endpoints (Sprint 4).
 
-``GET /deployments``, ``GET /deployments/{id}`` and
-``GET /deployments/{id}/findings``. Responses are built from stored rows only;
+``GET /deployments``, ``GET /deployments/{id}``,
+``GET /deployments/{id}/findings`` and ``GET /findings``. Responses are built from stored rows only;
 nothing here re-scores or re-explains.
 """
 
@@ -33,6 +33,8 @@ class DeploymentSummary(BaseModel):
     commit_id: str | None
     #: ``null`` when no branch was recorded. Never invented.
     branch: str | None
+    #: Repository/project (Phase 17); ``null`` when not recorded.
+    project: str | None = None
     environment: str
     #: ``null`` on rows stored before complete records (``complete_record: false``).
     exposure: str | None
@@ -101,3 +103,19 @@ class FindingOut(BaseModel):
 class FindingPage(PageInfo):
     deployment_id: int
     items: list[FindingOut]
+
+
+class FindingSearchItem(FindingOut):
+    """One row of ``GET /findings``: a stored finding and the deployment it belongs to."""
+
+    deployment_id: int
+    deployment_timestamp: datetime
+    environment: str
+    #: ``null`` when no branch was recorded. Never invented.
+    branch: str | None
+    #: The deployment's final decision.
+    decision: str | None
+
+
+class FindingSearchPage(PageInfo):
+    items: list[FindingSearchItem]

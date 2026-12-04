@@ -27,6 +27,7 @@ What is still planned: the other five services and the other five routers.
 from __future__ import annotations
 
 import ast
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -38,13 +39,13 @@ BACKEND_APP = REPO_ROOT / "backend" / "app"
 
 #: Services that exist. The documented-but-unbuilt five are listed in
 #: ``backend/app/services/__init__.py`` as "planned".
-EXPECTED_SERVICES = {"scan_service", "storage_service", "deployment_service"}
+EXPECTED_SERVICES = {"scan_service", "storage_service", "deployment_service", "history_service", "analytics_service"}
 
 #: Routers that exist (Sprint 4 built the Phase 13 read and evaluate API).
-EXPECTED_ROUTERS = {"scan", "deployments", "risk", "explanations", "trends"}
+EXPECTED_ROUTERS = {"scan", "deployments", "findings", "risk", "explanations", "trends", "analytics"}
 
 #: Schema modules that exist.
-EXPECTED_SCHEMAS = {"scan", "common", "deployments", "risk", "explanations", "trends"}
+EXPECTED_SCHEMAS = {"scan", "common", "deployments", "risk", "explanations", "trends", "analytics"}
 
 
 # -- what exists -------------------------------------------------------------
@@ -63,20 +64,24 @@ def _modules(package: str) -> set[str]:
     }
 
 
+@pytest.mark.unit
 def test_only_the_implemented_services_exist():
     """An unbuilt module must not be described as if it exists."""
 
     assert _modules("services") == EXPECTED_SERVICES
 
 
+@pytest.mark.unit
 def test_only_the_implemented_routers_exist():
     assert _modules("api") == EXPECTED_ROUTERS
 
 
+@pytest.mark.unit
 def test_only_the_implemented_schema_modules_exist():
     assert _modules("schemas") == EXPECTED_SCHEMAS
 
 
+@pytest.mark.unit
 def test_the_services_are_real_not_stubs():
     """Whatever exists must be a working implementation."""
 
@@ -107,10 +112,13 @@ def _docstring(package: str) -> str:
     return " ".join(text.split()).lower()
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize(
     ("package", "planned_word"),
     [
-        ("api", "planned"),
+        # ``api`` is no longer here: since Phase 17 every documented router is
+        # built, so "planned" would now be the false claim. Its docstring is
+        # checked against the real routers instead (below).
         ("services", "planned"),
         ("schemas", "planned"),
     ],
@@ -124,14 +132,19 @@ def test_unbuilt_packages_say_so(package, planned_word):
     )
 
 
+@pytest.mark.unit
 def test_api_docstring_does_not_claim_unbuilt_routers_are_mounted():
     """The "all mounted by" phrasing is what made the original docstring a lie."""
 
     text = _docstring("api")
     assert "all mounted by" not in text
-    assert "planned" in text
+    raw = ast.get_docstring(ast.parse((BACKEND_APP / "api" / "__init__.py").read_text(encoding="utf-8"))) or ""
+    rows = re.findall(r"^``(\w+)``\s+\*\*(\w+)\*\*", raw, flags=re.M)
+    assert {name for name, _ in rows} == EXPECTED_ROUTERS, "the router table must list exactly the real routers"
+    assert all(status == "done" for _, status in rows)
 
 
+@pytest.mark.unit
 def test_service_docstring_no_longer_claims_an_absent_write_path():
     """The stale warning must be removed once persistence is live.
 
@@ -145,6 +158,8 @@ def test_service_docstring_no_longer_claims_an_absent_write_path():
     assert "no runnable path writes to the database" not in _docstring("services")
 
 
+@pytest.mark.unit
+@pytest.mark.slow
 def test_the_write_path_is_now_reachable():
     """Inverted from the assertion that used to require the gap.
 
@@ -203,6 +218,7 @@ def _calls_method(path: Path, method: str) -> bool:
     return False
 
 
+@pytest.mark.unit
 def test_the_dashboard_history_view_has_a_producer():
     """The history view reads deployments, so something must write them.
 
@@ -228,6 +244,7 @@ def test_the_dashboard_history_view_has_a_producer():
 # -- the layering rule still holds -------------------------------------------
 
 
+@pytest.mark.unit
 def test_domain_packages_do_not_import_the_service_layer():
     """`scanners`, `normalizer`, `risk_engine` and `explainability` stay free of
     the application layer, which is what keeps the risk model testable alone."""
@@ -251,6 +268,7 @@ def test_domain_packages_do_not_import_the_service_layer():
     )
 
 
+@pytest.mark.unit
 def test_services_package_does_not_import_fastapi():
     """A service composes domain packages and the database, nothing above them."""
 
@@ -258,6 +276,8 @@ def test_services_package_does_not_import_fastapi():
     assert "fastapi" not in path.read_text(encoding="utf-8").lower()
 
 
+@pytest.mark.integration
+@pytest.mark.slow
 def test_importing_the_backend_needs_only_the_repository_root():
     """``python -m uvicorn backend.app.main:app`` sets up only the repo root.
 

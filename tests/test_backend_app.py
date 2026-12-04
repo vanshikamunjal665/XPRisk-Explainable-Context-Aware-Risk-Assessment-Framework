@@ -45,6 +45,15 @@ DOCUMENTED_ROUTES = frozenset({
     "/risk/evaluate",
     "/explanation/{deployment_id}",
     "/trends",
+    "/findings",
+    "/analytics/overview",
+    "/analytics/findings/lifecycle",
+    "/analytics/findings/new",
+    "/analytics/findings/resolved",
+    "/analytics/findings/recurring",
+    "/analytics/risk-trends",
+    "/analytics/scanners",
+    "/analytics/assessments/{deployment_id}/comparison",
 })
 
 #: FastAPI mounts these on every application whether or not they are wanted.
@@ -60,6 +69,8 @@ def _client(settings=None) -> TestClient:
 # -- import path -------------------------------------------------------------
 
 
+@pytest.mark.integration
+@pytest.mark.slow
 def test_main_module_imports_without_backend_on_sys_path(tmp_path):
     """Import exactly as uvicorn does: repo root on sys.path, nothing else.
 
@@ -100,6 +111,7 @@ def test_main_module_imports_without_backend_on_sys_path(tmp_path):
     assert "/health" in result.stdout
 
 
+@pytest.mark.integration
 def test_the_broken_import_style_would_still_fail():
     """Pin *why* the subprocess test above is necessary.
 
@@ -138,6 +150,7 @@ def _clean_env() -> dict[str, str]:
     return {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
 
 
+@pytest.mark.unit
 def test_readme_run_command_is_the_one_that_works():
     """The documented ASGI target string must be the importable one.
 
@@ -158,6 +171,7 @@ def test_readme_run_command_is_the_one_that_works():
 # -- routes ------------------------------------------------------------------
 
 
+@pytest.mark.integration
 def test_only_implemented_routes_are_registered():
     """The application exposes what it implements and nothing else.
 
@@ -178,6 +192,7 @@ def test_only_implemented_routes_are_registered():
     assert paths - FRAMEWORK_ROUTES == DOCUMENTED_ROUTES
 
 
+@pytest.mark.integration
 def test_get_on_a_post_only_route_is_rejected_with_405():
     """Method mismatch must be distinguishable from "not found".
 
@@ -189,6 +204,7 @@ def test_get_on_a_post_only_route_is_rejected_with_405():
     assert _client().get("/scan").status_code == 405
 
 
+@pytest.mark.integration
 def test_health_reports_status_and_database(tmp_path):
     # Explicit, temporary database. With default settings the health probe
     # connected to ``./xprisk_dev.db``: on a fresh CI checkout that created an
@@ -208,6 +224,8 @@ def test_health_reports_status_and_database(tmp_path):
     assert set(body) == {"status", "app", "environment", "database"}
 
 
+@pytest.mark.integration
+@pytest.mark.slow
 def test_health_survives_an_unreachable_database():
     """Health must report an unreachable database, never raise on it.
 
@@ -228,6 +246,7 @@ def test_health_survives_an_unreachable_database():
     assert response.json()["database"] == "unavailable"
 
 
+@pytest.mark.integration
 def test_settings_are_injectable_not_read_from_the_environment(monkeypatch):
     """``create_app`` takes its settings; it does not re-read the environment.
 
@@ -238,7 +257,9 @@ def test_settings_are_injectable_not_read_from_the_environment(monkeypatch):
     from backend.app.config import AppSettings
 
     monkeypatch.setenv("APP_NAME", "should-be-ignored")
-    settings = AppSettings(app_name="Injected", app_env="staging", database_url="sqlite:///")
+    # staging needs a credential to start (tests/test_api_auth.py); /health stays open.
+    settings = AppSettings(app_name="Injected", app_env="staging", database_url="sqlite:///",
+                           xprisk_api_token="staging-test-token")
     body = _client(settings).get("/health").json()
     assert body["app"] == "Injected"
     assert body["environment"] == "staging"
@@ -247,6 +268,7 @@ def test_settings_are_injectable_not_read_from_the_environment(monkeypatch):
 # -- schema ------------------------------------------------------------------
 
 
+@pytest.mark.integration
 def test_openapi_schema_is_served():
     response = _client().get("/openapi.json")
     assert response.status_code == 200
@@ -260,23 +282,26 @@ def test_openapi_schema_is_served():
     assert paths["/scan"]["post"]["requestBody"]["required"] is True
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("path", ["/docs", "/redoc"])
 def test_interactive_docs_are_served(path):
     assert _client().get(path).status_code == 200
 
 
-@pytest.mark.parametrize("path", ["/findings", "/findings/1", "/risk", "/explanation"])
+@pytest.mark.integration
+@pytest.mark.parametrize("path", ["/findings/1", "/risk", "/explanation"])
 def test_planned_but_unbuilt_routes_return_404(path):
     """Routes in ``backend/app/api/__init__.py`` marked planned, or never designed.
 
-    Sprint 4 built the rest of Phase 13 (``tests/test_api_*.py``). A
-    cross-deployment ``GET /findings`` is still planned, and ``/risk`` and
-    ``/explanation`` exist only with an id. Asserting the 404 keeps the gap
-    explicit.
+    Sprint 4 built the rest of Phase 13 (``tests/test_api_*.py``) and the
+    cross-deployment ``GET /findings`` followed, but there is no
+    ``/findings/{id}``, and ``/risk`` and ``/explanation`` exist only with an
+    id. Asserting the 404 keeps those gaps explicit.
     """
 
     assert _client().get(path).status_code == 404
 
 
+@pytest.mark.integration
 def test_get_on_the_evaluate_route_is_405():
     assert _client().get("/risk/evaluate").status_code == 405

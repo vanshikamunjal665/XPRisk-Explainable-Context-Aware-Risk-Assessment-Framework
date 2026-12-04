@@ -73,6 +73,9 @@ class ScanRequest(BaseModel):
     #: Bounded to the column widths, so PostgreSQL never rejects an insert.
     branch: str = Field("", max_length=255)
     commit_id: str | None = Field(None, max_length=255)
+    #: Phase 17: the repository or project (e.g. ``owner/repo``). History is only
+    #: compared within one project; omitted means "not recorded" and never compared.
+    project: str | None = Field(None, min_length=1, max_length=255, pattern=r"^\S(.*\S)?$")
 
     gitleaks: bool = False
     trivy: bool = False
@@ -122,6 +125,7 @@ class ScanRequest(BaseModel):
         return ServiceRequest(
             commit_id=self.commit_id,
             branch=self.branch,
+            project=self.project,
             environment=self.context.environment,
             exposure=self.context.exposure,
             change_status=self.context.change_status,

@@ -31,6 +31,9 @@ from risk_engine.scoring import (  # noqa: E402
 )
 from risk_engine.settings import DEFAULT_RISK_SETTINGS, DEFAULT_SCORE_ANCHORS  # noqa: E402
 
+#: Test categories (README section 15): see `pytest -m <marker>`.
+pytestmark = [pytest.mark.unit]
+
 ANCHORS = DEFAULT_SCORE_ANCHORS
 MODEL = ContextModel()
 
