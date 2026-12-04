@@ -124,7 +124,7 @@ evaluation, so failing tests also stop the deployment.
 | Scanner | Version | Install | Completed when | Target (`clean` / `insecure` / `app`) |
 |---|---|---|---|---|
 | Gitleaks | 8.30.1 | Release tarball, SHA-256 verified | exit 0 (no leaks) or 1 (leaks) | `demo-app/scenarios/<s>` / same / `demo-app/app` |
-| Trivy | 0.75.0 | Release tarball, SHA-256 verified | exit 0 (`--exit-code 0`) | Image built from `Dockerfile.clean` / `Dockerfile.vulnerable` / filesystem scan of `demo-app/app` |
+| Trivy | 0.75.0 | Release tarball, SHA-256 verified | exit 0 (`--exit-code 0`) | Image built from `Dockerfile.clean` / `Dockerfile.vulnerable` / `demo-app/Dockerfile` (the deployable demo application image) |
 | Checkov | 3.3.22 | `pip install checkov==3.3.22` in its own virtualenv | exit 0 (`--soft-fail`) | `infrastructure/scenarios/<s>` (Terraform) / same / `demo-app/Dockerfile` (dockerfile) |
 | SonarQube | server | `SonarSource/sonarqube-scan-action` (SHA-pinned), then `cli sonarqube-issues` | issues fetched after the server finishes the analysis | the repository, excluding `fixtures/`, `reports/` and `tests/` |
 
@@ -134,7 +134,8 @@ location (see the comment at the top of that file). Gitleaks runs with
 `--redact`, so the report never contains the matched values.
 
 The target set comes from the `scenario` input of a manual run, otherwise from
-the `XPRISK_SCENARIO` repository variable, otherwise `clean`.
+the `XPRISK_SCENARIO` repository variable, otherwise `app` (the deployable demo
+application). `clean` and `insecure` are demonstration targets for manual runs.
 
 **Statuses** (`tools/ci/scan.sh` -> `record-scan`):
 
@@ -255,7 +256,7 @@ uses it instead. Until then the check fails closed.
 | `SONAR_HOST_URL` | secret | e.g. `https://sonarqube.example.com` |
 | `SONAR_PROJECT_KEY` | variable | the SonarQube project key |
 | `XPRISK_REQUIRE_SONARQUBE` | variable | `true`: a missing SonarQube configuration is an error rather than "not configured" |
-| `XPRISK_SCENARIO` | variable | default target set: `clean` (default), `insecure` or `app` |
+| `XPRISK_SCENARIO` | variable | default target set: `app` (default), `clean` or `insecure`. Leave it unset unless a different default is wanted |
 | `XPRISK_ENVIRONMENT` | variable | scoring context for pushes and manual runs (default `production`; PRs use `staging`) |
 | `XPRISK_EXPOSURE` | variable | `internet-facing` (default) or `internal` |
 | `XPRISK_ENVIRONMENT_READ_TOKEN` | secret, optional | see 4.1, API check |
@@ -364,34 +365,33 @@ output of the same versions:
 
 | Target set | Expected result | Why |
 |---|---|---|
-| `clean` (default) | **BLOCK** | the hardened image's 283 Trivy advisories saturate the score at 100. The hardened Terraform's 8 Checkov failures alone score 72.32, also above the 70 BLOCK threshold |
+| `clean` | **BLOCK** | the hardened image's 283 Trivy advisories saturate the score at 100. The hardened Terraform's 8 Checkov failures alone score 72.32, also above the 70 BLOCK threshold |
 | `insecure` | **BLOCK** | 100 |
-| `app` | not yet observed | Gitleaks on the application source, a Trivy filesystem scan (no lock file, so few or no dependency advisories are expected), and Checkov on the hardened `demo-app/Dockerfile`. The likely result is SAFE or WARNING, but Checkov's Dockerfile findings have not been measured |
+| `app` | **SAFE** (measured locally 2026-12-04 with Trivy's database of that day, not yet on GitHub) | Gitleaks on `demo-app/app`: 0 leaks. Checkov on `demo-app/Dockerfile`: 37 passed, 0 failed. Trivy on the image built from `demo-app/Dockerfile` (Chainguard Python runtime, pinned by digest): 30 OS packages and 7 Python packages inventoried, 0 advisories. Score 0, coverage FULL. Before the image was hardened (Debian `python:3.12-slim`) the same scan found 232 advisories, raw risk 984, BLOCK. SAFE needs raw risk below about 13 and one HIGH container advisory is 8.4, so a single new advisory in the base image can move `app` to WARNING; that is the gate reporting a real change, not a fault |
 
-So with the default targets, every run on `main` is expected to **BLOCK**. That
-is the honest output of the current model on these targets, not a pipeline
-fault.
+So the default target set (`app`) is expected to be SAFE while the image's base
+carries no known advisories, and the `clean` and `insecure` demonstration
+targets are expected to **BLOCK**. Those BLOCKs are the honest output of the
+current model on those targets, not a pipeline fault.
 
 ## 8. Testing the workflow with a sample pull request
 
 Prerequisites: sections 4.1 and 4.2 are done, and the workflow has run once on
 `main` (so the check names exist).
 
-1. **BLOCK (default targets).** Open any small PR against `main`, for example a
-   README edit. Expected: four scan jobs green, `XPRisk evaluation` green, its
+1. **BLOCK (demonstration targets).** Run the workflow manually (Actions -> xprisk ->
+   Run workflow) with scenario `insecure` or `clean`. Expected: four scan jobs green, `XPRisk evaluation` green, its
    Summary showing BLOCK, `XPRisk deployment gate` red (exit 20),
-   `XPRisk verdict` red, and the PR blocked from merging.
-2. **SAFE or WARNING (application targets).** Set the repository variable
-   `XPRISK_SCENARIO=app` and re-run the PR's checks. Read the decision on the
-   evaluation's Summary page.
+   `XPRisk verdict` red, and the `deploy` job skipped.
+2. **SAFE or WARNING (default `app` targets).** Open any small PR against `main`,
+   for example a README edit. Read the decision on the evaluation's Summary page.
    * If SAFE: the gate is green, approval is skipped, the verdict is green, and the PR can merge.
    * If WARNING: `XPRisk WARNING approval` shows **Waiting** and reviewers get a
      review request. Approve it, and the verdict turns green. Reject it on
      another run, and the verdict fails with exit 11.
 3. **Force a WARNING with a test secret.** On a branch, add a file to
    `demo-app/app/` containing the two obviously fake secrets from
-   `demo-app/scenarios/insecure/secrets/fake_secrets.env`, and open a PR (with
-   `XPRISK_SCENARIO=app`). Two secrets alone score **51.36 -> WARNING** in
+   `demo-app/scenarios/insecure/secrets/fake_secrets.env`, and open a PR. Two secrets alone score **51.36 -> WARNING** in
    staging or production. A single private key alone scores SAFE (limitation 1).
    Do not merge this PR.
 4. **Coverage.** On a PR branch, change `XPRISK_SCAN_TIMEOUT` to `"1"` in the

@@ -303,3 +303,28 @@ def test_the_endpoint_count_in_the_docs_is_the_real_one():
         f"docs/api.md marks {len(done_rows)} endpoints done but {len(implemented)} "
         f"are implemented: {sorted(implemented)}"
     )
+
+@pytest.mark.unit
+def test_every_document_is_listed_in_the_docs_index():
+    docs = Path(__file__).resolve().parent.parent / "docs"
+    index = (docs / "README.md").read_text(encoding="utf-8")
+    missing = [p.name for p in sorted(docs.glob("*.md")) if p.name != "README.md" and f"]({p.name})" not in index]
+    assert not missing, f"not listed in docs/README.md: {missing}"
+
+
+@pytest.mark.unit
+def test_relative_links_in_markdown_resolve():
+    """Every relative link in a Markdown file points at a file or directory that exists."""
+
+    repo = Path(__file__).resolve().parent.parent
+    skip = {".venv", "node_modules", ".git", ".pytest_cache"}
+    broken = []
+    for doc in sorted(repo.rglob("*.md")):
+        if skip & set(doc.relative_to(repo).parts):
+            continue
+        text = re.sub(r"```.*?```", "", doc.read_text(encoding="utf-8"), flags=re.S)
+        for target in re.findall(r"\]\(([^)\s]+)\)", text):
+            path = target.split("#", 1)[0]
+            if path and not re.match(r"^[a-z][a-z0-9+.-]*:", path) and not (doc.parent / path).exists():
+                broken.append(f"{doc.relative_to(repo).as_posix()} -> {target}")
+    assert not broken, "broken relative links:\n" + "\n".join(broken)

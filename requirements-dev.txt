@@ -9,3 +9,8 @@
 
 pytest>=8.0,<10.0
 pytest-cov>=5.0,<8.0
+# Workflow and shell linters, run by tests/test_ci_workflow.py so that a syntax
+# or expression error in .github/workflows/ or tools/ci/ fails locally and in
+# the tests job instead of on GitHub. The wheels bundle the pinned binaries.
+actionlint-py==1.7.12.25
+shellcheck-py==0.11.0.1
