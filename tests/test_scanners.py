@@ -7,6 +7,7 @@ SonarQube server is required. Fixture paths are labelled fixture-only.
 from __future__ import annotations
 
 import json
+import ntpath
 import os
 import re
 import shutil
@@ -685,6 +686,9 @@ def test_resolve_executable_is_a_noop_off_windows(monkeypatch):
 
 def test_run_command_uses_resolved_argv(monkeypatch):
     """run_command must actually pass the rewritten argv to subprocess.run."""
+    # The shim rewrite only happens on Windows; simulate it so this runs (and
+    # guards the same code) on Linux CI runners too.
+    monkeypatch.setattr(os, "name", "nt")
     monkeypatch.setattr(shutil, "which", lambda name: r"C:\proj\.venv\Scripts\checkov.CMD")
     monkeypatch.setenv("COMSPEC", r"C:\WINDOWS\system32\cmd.exe")
     captured = {}
@@ -772,7 +776,8 @@ def test_shim_child_env_puts_the_shim_directory_first(monkeypatch):
 
     env = _shim_child_env(argv)
     assert env is not None
-    assert env["PATH"].split(os.pathsep)[0] == r"C:\proj\.venv\Scripts"
+    # A Windows PATH is ";"-separated whatever the host OS (os.pathsep is ":" on Linux).
+    assert env["PATH"].split(ntpath.pathsep)[0] == r"C:\proj\.venv\Scripts"
     assert r"C:\Python312" in env["PATH"]
 
 
@@ -784,6 +789,7 @@ def test_shim_child_env_is_not_applied_to_native_binaries():
 
 
 def test_run_command_passes_the_shim_environment(monkeypatch):
+    monkeypatch.setattr(os, "name", "nt")  # simulate Windows, as above
     monkeypatch.setattr(shutil, "which", lambda name: r"C:\proj\.venv\Scripts\checkov.CMD")
     monkeypatch.setenv("COMSPEC", r"C:\WINDOWS\system32\cmd.exe")
     captured = {}
@@ -796,7 +802,7 @@ def test_run_command_passes_the_shim_environment(monkeypatch):
     run_command(["checkov", "--version"], timeout=5)
 
     assert captured["env"] is not None
-    assert captured["env"]["PATH"].split(os.pathsep)[0] == r"C:\proj\.venv\Scripts"
+    assert captured["env"]["PATH"].split(ntpath.pathsep)[0] == r"C:\proj\.venv\Scripts"
 
 
 # --------------------------------------------------------------------------

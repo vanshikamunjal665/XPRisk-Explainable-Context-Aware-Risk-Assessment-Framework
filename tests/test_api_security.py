@@ -52,6 +52,9 @@ def test_approved_fixtures_are_accepted(api, path):
     [
         ("fixtures/../.env.example", "outside"),
         ("fixtures/../README.md", "outside"),
+        # Backslash traversal must be refused on POSIX too, not merely "not found".
+        ("fixtures\\..\\README.md", "outside"),
+        ("fixtures\\gitleaks\\..\\..\\backend\\app\\config.py", "outside"),
         ("../../../../../../Windows/win.ini", "not found|outside"),
         ("/etc/passwd", "not found|outside"),
         ("C:/Windows/win.ini", "not found|outside"),

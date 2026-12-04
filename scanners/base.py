@@ -22,6 +22,7 @@ Every run is reported with exactly one :class:`ScannerStatus`:
 from __future__ import annotations
 
 import json
+import ntpath
 import os
 import shutil
 import subprocess
@@ -153,7 +154,7 @@ def resolve_executable(argv: list[str]) -> list[str]:
         # Preserve the existing behaviour so the caller reports UNAVAILABLE
         # with the original name.
         return argv
-    if os.path.splitext(resolved)[1].lower() not in _SHELL_SHIM_SUFFIXES:
+    if ntpath.splitext(resolved)[1].lower() not in _SHELL_SHIM_SUFFIXES:
         # A real executable: leave the argv untouched.
         return argv
 
@@ -182,9 +183,14 @@ def _shim_child_env(argv: list[str]) -> dict[str, str] | None:
     if os.name != "nt" or len(argv) < 4 or argv[2] != "/c":
         return None
 
-    shim_dir = str(Path(argv[3]).parent)
+    # ``argv[3]`` is a Windows path by construction (see resolve_executable),
+    # so it is parsed with ``ntpath`` rather than ``pathlib.Path``. On Windows
+    # the two are identical; ``Path`` would instead try to build a
+    # ``WindowsPath`` whenever ``os.name`` reads "nt" on a POSIX host (the
+    # Linux CI runner simulating Windows), which raises NotImplementedError.
+    shim_dir = ntpath.dirname(argv[3])
     env = dict(os.environ)
-    env["PATH"] = os.pathsep.join(filter(None, [shim_dir, env.get("PATH", "")]))
+    env["PATH"] = ntpath.pathsep.join(filter(None, [shim_dir, env.get("PATH", "")]))
     return env
 
 

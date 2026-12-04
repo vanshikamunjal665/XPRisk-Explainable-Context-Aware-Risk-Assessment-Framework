@@ -431,18 +431,42 @@ def test_the_service_module_is_not_empty_on_disk():
 
 
 def test_temporary_database_is_not_the_development_database(storage, client):
-    """A test must never write to ``xprisk_dev.db``."""
+    """A test must never write to ``xprisk_dev.db``.
 
-    _post(client)
+    The development database may be absent (fresh CI checkout), present but
+    unmigrated (an empty file some other process created), or a real migrated
+    database (a developer machine). The check compares its state before and
+    after the request, so it is meaningful in all three cases instead of
+    skipping or crashing on a missing table.
+    """
+
     db = REPO_ROOT / "xprisk_dev.db"
-    if not db.exists():
-        pytest.skip("development database not present on this machine")
 
-    connection = sqlite3.connect(db)
-    try:
-        row = connection.execute(
-            "SELECT COUNT(*) FROM deployments WHERE commit_id = ?", ("deadbeef",)
-        ).fetchone()
-    finally:
-        connection.close()
-    assert row[0] == 0, "a test wrote to the shared development database"
+    def snapshot() -> int | None:
+        """``None`` if the file is absent, else rows written by ``_post``."""
+        if not db.exists():
+            return None
+        # Read-only URI: the check itself must not create or modify the file.
+        connection = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)
+        try:
+            has_table = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'deployments'"
+            ).fetchone()
+            if not has_table:
+                return 0
+            return connection.execute(
+                "SELECT COUNT(*) FROM deployments WHERE commit_id = ?", ("deadbeef",)
+            ).fetchone()[0]
+        finally:
+            connection.close()
+
+    before = snapshot()
+    body = _post(client)
+    after = snapshot()
+
+    # The request really was persisted, just not here.
+    assert storage.get_deployment(body["deployment_id"]) is not None
+    if before is None:
+        assert after is None, "a test created the shared development database"
+    else:
+        assert after == before, "a test wrote to the shared development database"

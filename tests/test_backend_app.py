@@ -189,12 +189,22 @@ def test_get_on_a_post_only_route_is_rejected_with_405():
     assert _client().get("/scan").status_code == 405
 
 
-def test_health_reports_status_and_database():
-    response = _client().get("/health")
+def test_health_reports_status_and_database(tmp_path):
+    # Explicit, temporary database. With default settings the health probe
+    # connected to ``./xprisk_dev.db``: on a fresh CI checkout that created an
+    # empty development database, and locally it touched the real one.
+    from backend.app.config import AppSettings
+
+    settings = AppSettings(
+        app_name="XPRisk",
+        app_env="test",
+        database_url=f"sqlite:///{(tmp_path / 'health.db').as_posix()}",
+    )
+    response = _client(settings).get("/health")
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "healthy"
-    assert body["database"] in {"ok", "unavailable"}
+    assert body["database"] == "ok"
     assert set(body) == {"status", "app", "environment", "database"}
 
 

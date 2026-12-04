@@ -182,7 +182,13 @@ class FixturePolicy:
             )
         if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
             raise FixtureAccessError(f"{scanner}: fixture path is empty or invalid")
-        candidate = Path(raw)
+        # Treat ``\`` as a separator on every platform. On Windows it already is
+        # one; on POSIX it is an ordinary filename character, so a Windows-style
+        # ``fixtures\gitleaks\x.json`` named a single nonexistent file on a
+        # Linux CI runner. Normalising happens *before* resolution, so ``..``
+        # written with backslashes is still followed and still caught by the
+        # containment check below.
+        candidate = Path(raw.replace("\\", "/"))
         if not candidate.is_absolute():
             # Relative to the repository, not to whatever directory the server
             # happened to be started from.
