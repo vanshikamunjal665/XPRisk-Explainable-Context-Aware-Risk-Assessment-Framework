@@ -918,7 +918,10 @@ def test_navigation_buttons_switch_view_and_keep_the_selection(monkeypatch, reco
     assert not at.exception
     assert at.session_state["nav"] == "Explainability"
     assert at.session_state["deployment_id"] == recorded["evaluate"][1]["deployment_id"]
-    assert at.query_params["view"] == "explain"
+    view_param = at.query_params["view"]
+    if isinstance(view_param, (list, tuple)):
+        view_param = view_param[0] if view_param else ""
+    assert view_param == "explain"
 
 
 # -- Historical Analytics ------------------------------------------------------------

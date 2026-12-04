@@ -763,10 +763,26 @@ def test_the_demo_application_image_is_minimal_pinned_and_non_root():
 def _linter(name: str) -> str:
     """The pinned linter from requirements-dev.txt; missing is a failure, never a skip."""
 
-    scripts = Path(sys.executable).parent
-    for candidate in (scripts / name, scripts / f"{name}.exe"):
-        if candidate.is_file():
-            return str(candidate)
+    scripts_dirs: list[Path] = [Path(sys.executable).resolve().parent]
+    # User-site Scripts on Windows (pip install --user).
+    try:
+        import sysconfig
+
+        user_base = sysconfig.get_path("scripts")
+        if user_base:
+            scripts_dirs.append(Path(user_base))
+    except Exception:  # noqa: BLE001
+        pass
+    scripts_dirs.append(Path.home() / "AppData" / "Roaming" / "Python" / "Python312" / "Scripts")
+    seen: set[str] = set()
+    for scripts in scripts_dirs:
+        key = str(scripts).lower()
+        if key in seen or not scripts.is_dir():
+            continue
+        seen.add(key)
+        for candidate in (scripts / name, scripts / f"{name}.exe"):
+            if candidate.is_file():
+                return str(candidate)
     found = shutil.which(name)
     if not found:
         pytest.fail(f"{name} is not installed; run `pip install -r requirements-dev.txt`")

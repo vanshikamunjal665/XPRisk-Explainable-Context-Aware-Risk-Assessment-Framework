@@ -574,7 +574,13 @@ def http_client(api_url: str, timeout: float) -> Any:
 def in_process_client(database_url: str | None) -> Any:
     """The real application, in this process, with a migrated database. No port is opened."""
 
+    import logging
     import warnings
+
+    # Ensure server-side exception tracebacks are visible in CI logs.
+    # The server uses logger.exception() which outputs the full traceback at ERROR level.
+    # Configure a handler that writes to stderr so it appears in the job log.
+    _configure_in_process_logging()
 
     with warnings.catch_warnings():
         # Starlette warns that its test client will move to another HTTP library; irrelevant here.
@@ -599,11 +605,38 @@ def in_process_client(database_url: str | None) -> Any:
         application = create_app(settings)
     except ApiAuthConfigError as exc:  # no credential outside development/test, or a bad token file
         raise OperationalError(str(exc)) from exc
-    client = TestClient(application, raise_server_exceptions=False)
+    # Use raise_server_exceptions=True so unhandled exceptions propagate with full traceback.
+    # The CLI's _call() will catch and report them as operational errors.
+    client = TestClient(application, raise_server_exceptions=True)
     if settings.xprisk_api_token is not None:
         # The in-process app enforces the token like a served one; present it.
         client.headers["Authorization"] = f"Bearer {settings.xprisk_api_token.get_secret_value()}"
     return client
+
+
+def _configure_in_process_logging() -> None:
+    """Configure logging for in-process test client so server tracebacks are visible.
+
+    The FastAPI app logs unhandled exceptions via logger.exception() at ERROR level.
+    By default, Python's logging only outputs WARNING and above to stderr with no
+    formatting. This adds a handler with a concise format that includes the
+    traceback, so CI job logs show the root cause of HTTP 500 errors.
+    """
+    import logging
+
+    root_logger = logging.getLogger()
+    # Only add handler if none exists (avoid duplicate handlers in test runs)
+    if not root_logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setLevel(logging.ERROR)
+        # Include level, logger name, message, and exception traceback
+        formatter = logging.Formatter(
+            "%(levelname)s %(name)s: %(message)s",
+            datefmt="%H:%M:%S",
+        )
+        handler.setFormatter(formatter)
+        root_logger.addHandler(handler)
+        root_logger.setLevel(logging.ERROR)
 
 
 # -- the assessment report ----------------------------------------------------------------------
