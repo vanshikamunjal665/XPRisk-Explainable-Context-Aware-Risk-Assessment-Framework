@@ -26,3 +26,8 @@ alembic>=1.13,<2.0
 # --- HTTP client -----------------------------------------------------------
 # Used for the SonarQube Web API client and by pytest's TestClient.
 httpx>=0.27,<1.0
+
+# --- Telemetry compatibility -----------------------------------------------
+# FastAPI 0.165+ telemetry is incompatible with opentelemetry-api >= 1.46.0
+# (get_logger() signature changed to keyword-only arguments). Pin to < 1.46.0.
+opentelemetry-api>=1.45,<1.46
