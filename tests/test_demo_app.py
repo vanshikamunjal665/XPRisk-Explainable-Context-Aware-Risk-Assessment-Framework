@@ -101,11 +101,22 @@ def test_state_changing_routes_require_and_accept_csrf_tokens():
         return jsonify({"token": generate_csrf()})
 
     client = app.test_client()
-    assert client.post("/test-state-change").status_code == 400
-    assert client.post(
+    missing_token = client.post("/test-state-change")
+    assert missing_token.status_code == 400
+    assert missing_token.get_json() == {
+        "error": "csrf_validation_failed",
+        "detail": "The CSRF token is missing.",
+    }
+
+    invalid_token = client.post(
         "/test-state-change",
         headers={"X-CSRFToken": "invalid"},
-    ).status_code == 400
+    )
+    assert invalid_token.status_code == 400
+    assert invalid_token.get_json() == {
+        "error": "csrf_validation_failed",
+        "detail": "The CSRF session token is missing.",
+    }
 
     token = client.get("/test-csrf-token").get_json()["token"]
     response = client.post(

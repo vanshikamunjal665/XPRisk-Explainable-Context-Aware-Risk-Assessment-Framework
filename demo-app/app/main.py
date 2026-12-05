@@ -146,15 +146,14 @@ def _register_error_handlers(app: Flask) -> None:
     @app.errorhandler(CSRFError)
     def handle_csrf_error(error: CSRFError) -> Any:
         """Return a structured 400 response for rejected CSRF requests."""
-        return (
-            jsonify(
-                {
-                    "error": "csrf_validation_failed",
-                    "detail": error.description,
-                }
-            ),
-            400,
+        response = jsonify(
+            {
+                "error": "csrf_validation_failed",
+                "detail": error.description,
+            }
         )
+        response.status_code = 400
+        return response
 
     @app.errorhandler(Exception)
     def handle_unexpected(error: Exception) -> Any:
