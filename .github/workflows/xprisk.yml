@@ -141,8 +141,16 @@ jobs:
           else:
               raise SystemExit("PostgreSQL did not accept connections; the database tests cannot run")
           EOF
-      - name: Run the test suite (SQLite and PostgreSQL)
-        run: python -m pytest -q -p no:cacheprovider
+      - name: Run the test suite with coverage (SQLite and PostgreSQL)
+        run: python -m pytest -q -p no:cacheprovider --cov --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
+      - name: Upload coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xprisk-coverage
+          path: coverage.xml
+          if-no-files-found: error
+          retention-days: 30
       - name: Verify the comparative study reproduces
         run: python xprisk_comparative.py --check
 
@@ -303,6 +311,7 @@ jobs:
 
   scan-sonarqube:
     name: "Scan: SonarQube (when configured)"
+    needs: [tests]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -317,6 +326,44 @@ jobs:
           cache-dependency-path: backend/requirements.txt
       - name: Install XPRisk
         run: python -m pip install -r backend/requirements.txt
+      - name: Download coverage report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: xprisk-coverage
+          path: .
+      - name: Validate coverage report
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import pathlib
+          import sys
+          import xml.etree.ElementTree as ET
+
+          p = pathlib.Path("coverage.xml")
+          if not p.exists():
+              sys.exit("coverage.xml not found in workspace root after downloading xprisk-coverage artifact")
+          size = p.stat().st_size
+          if size <= 0:
+              sys.exit(f"coverage.xml is empty (0 bytes): {p.resolve()}")
+          try:
+              tree = ET.parse(p)
+          except ET.ParseError as e:
+              sys.exit(f"coverage.xml is not valid XML: {e}")
+          root = tree.getroot()
+          if root.tag != "coverage":
+              sys.exit(f"coverage.xml root element is {root.tag!r}, expected 'coverage'")
+          try:
+              line_rate = float(root.attrib.get("line-rate", ""))
+          except ValueError:
+              sys.exit("coverage.xml missing or invalid line-rate attribute")
+          lines_valid = int(root.attrib.get("lines-valid", "0") or "0")
+          lines_covered = int(root.attrib.get("lines-covered", "0") or "0")
+          if lines_valid <= 0:
+              sys.exit(f"coverage.xml has no valid lines (lines-valid={lines_valid})")
+          if root.find(".//line") is None:
+              sys.exit("coverage.xml contains no <line> elements; no executable coverage data found")
+          print(f"coverage.xml validated: line-rate={line_rate:.4f}, lines-covered={lines_covered}, lines-valid={lines_valid}")
+          PY
       - name: Check SonarQube configuration
         id: config
         env:
@@ -345,6 +392,7 @@ jobs:
             -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
             -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
             -Dsonar.exclusions=fixtures/**,reports/**,tests/**,demo-app/scenarios/insecure/**,infrastructure/scenarios/insecure/**,infrastructure/terraform/**
+            -Dsonar.python.coverage.reportPaths=coverage.xml
       - name: Fetch SonarQube issues
         if: ${{ !cancelled() }}
         timeout-minutes: 10

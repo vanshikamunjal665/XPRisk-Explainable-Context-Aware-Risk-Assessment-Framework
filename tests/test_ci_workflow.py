@@ -90,11 +90,12 @@ def test_triggers_never_use_pull_request_target():
 @pytest.mark.unit
 def test_job_ordering():
     assert needs("evaluate") == set(SCAN_JOBS)
+    assert needs("scan-sonarqube") == {"tests"}
     assert needs("gate") == {"tests", "evaluate"}
     assert needs("warning-approval") == {"gate"}
     assert needs("verdict") == {"gate", "warning-approval"}
     assert needs("deploy") == {"verdict"}
-    assert not needs("tests") and all(not needs(job) for job in SCAN_JOBS)
+    assert not needs("tests") and all(not needs(job) for job in set(SCAN_JOBS) - {"scan-sonarqube"})
 
 
 @pytest.mark.unit
@@ -178,6 +179,7 @@ def test_tests_job_runs_the_suite_and_the_comparative_check():
     scripts = " ".join(s.get("run", "") for s in steps("tests"))
     assert "pip install -r requirements-dev.txt" in scripts
     assert "pytest" in scripts and "xprisk_comparative.py --check" in scripts
+    assert "--cov" in scripts and "coverage.xml" in scripts
 
 
 @pytest.mark.unit
@@ -196,7 +198,7 @@ def test_tests_job_runs_the_postgresql_cases():
     assert env["XPRISK_REQUIRE_POSTGRES_TESTS"] == "1", "a missing URL must fail, not skip"
     names = [s.get("name") for s in steps("tests")]
     ready = names.index("Confirm PostgreSQL accepts connections")
-    assert ready < names.index("Run the test suite (SQLite and PostgreSQL)")
+    assert ready < names.index("Run the test suite with coverage (SQLite and PostgreSQL)")
     assert step("tests", "Confirm PostgreSQL accepts connections").get("timeout-minutes")
 
 
