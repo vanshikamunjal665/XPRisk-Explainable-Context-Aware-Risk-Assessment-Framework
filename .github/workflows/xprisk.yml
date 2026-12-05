@@ -344,7 +344,7 @@ jobs:
           args: >
             -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
             -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
-            -Dsonar.exclusions=fixtures/**,reports/**,tests/**
+            -Dsonar.exclusions=fixtures/**,reports/**,tests/**,demo-app/scenarios/insecure/**,infrastructure/scenarios/insecure/**,infrastructure/terraform/**
       - name: Fetch SonarQube issues
         if: ${{ !cancelled() }}
         timeout-minutes: 10

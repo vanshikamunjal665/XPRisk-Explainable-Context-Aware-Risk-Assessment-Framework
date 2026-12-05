@@ -720,7 +720,14 @@ def test_the_app_scenario_keeps_its_scope_and_the_demo_terraform_out():
     checkov = step("scan-checkov", "Run Checkov")["run"]
     assert "app)            target=demo-app/app ;;" in gitleaks
     assert "app)            target=demo-app/Dockerfile; export CHECKOV_FRAMEWORK=dockerfile ;;" in checkov
-    assert "infrastructure/terraform" not in WORKFLOW_CODE
+    # The app scenario must not target infrastructure/terraform. It may appear in
+    # SonarQube exclusions (which is a legitimate use), but not in scan targets.
+    assert 'app)            target=' in gitleaks
+    app_gitleaks = [line for line in gitleaks.split('\n') if 'app)' in line and 'target=' in line]
+    assert len(app_gitleaks) == 1 and 'demo-app/app' in app_gitleaks[0]
+    app_checkov = [line for line in checkov.split('\n') if 'app)' in line and 'target=' in line]
+    assert len(app_checkov) == 1 and 'demo-app/Dockerfile' in app_checkov[0]
+    # The clean/insecure scenarios still target infrastructure/scenarios
     assert 'clean|insecure) target="infrastructure/scenarios/${XPRISK_SCENARIO}" ;;' in checkov
 
 
