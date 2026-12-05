@@ -19,10 +19,12 @@ XPRisk's own backend uses.
 from __future__ import annotations
 
 import logging
+import secrets
 import sys
 from typing import Any, Final
 
 from flask import Flask, jsonify, request
+from flask_wtf.csrf import CSRFError, CSRFProtect
 from werkzeug.exceptions import HTTPException
 
 from .api.health import health_bp
@@ -30,6 +32,7 @@ from .api.routes import api_bp, root_bp
 from .config import Settings
 
 LOG_FORMAT: Final[str] = "%(asctime)s %(levelname)-8s [%(name)s] %(message)s"
+csrf = CSRFProtect()
 
 
 def configure_logging(level_name: str) -> logging.Logger:
@@ -66,6 +69,16 @@ def create_app(settings: Settings | None = None) -> Flask:
     app = Flask(__name__)
     app.config["SETTINGS"] = resolved
     app.config["JSON_SORT_KEYS"] = False
+    # CSRF remains enabled for any state-changing route added to the app.
+    # Production deployments should provide a stable secret through the
+    # environment; the per-process fallback keeps this standalone demo bootable
+    # without turning an example configuration into a reusable secret.
+    app.config["WTF_CSRF_ENABLED"] = True
+    app.config["WTF_CSRF_CHECK_DEFAULT"] = True
+    csrf_secret = resolved.csrf_secret_key or secrets.token_hex(32)
+    app.config["SECRET_KEY"] = csrf_secret
+    app.config["WTF_CSRF_SECRET_KEY"] = csrf_secret
+    csrf.init_app(app)
     app.url_map.strict_slashes = False
 
     app.register_blueprint(root_bp)
@@ -128,6 +141,19 @@ def _register_error_handlers(app: Flask) -> None:
                 }
             ),
             405,
+        )
+
+    @app.errorhandler(CSRFError)
+    def handle_csrf_error(error: CSRFError) -> Any:
+        """Return a structured 400 response for rejected CSRF requests."""
+        return (
+            jsonify(
+                {
+                    "error": "csrf_validation_failed",
+                    "detail": error.description,
+                }
+            ),
+            400,
         )
 
     @app.errorhandler(Exception)

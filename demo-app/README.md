@@ -130,9 +130,17 @@ with no configuration at all.
 | `DEMO_LOG_LEVEL` | `INFO` | Logging level |
 | `DEMO_DEBUG` | `false` | Flask debug mode |
 | `DEMO_REQUIRE_API_TOKEN` | `false` | Whether protected routes need a token |
+| `DEMO_CSRF_SECRET_KEY` | unset | Secret used to sign CSRF tokens |
 
 An unrecognised `DEMO_SCENARIO` falls back to `clean` rather than crashing, so
 a typo in a deployment manifest cannot take the service down.
+
+`DEMO_CSRF_SECRET_KEY` must be provided in production as a strong, randomly
+generated, persistent secret. The same value must remain stable across
+application restarts and all application instances so issued CSRF tokens remain
+valid. Store it securely as an environment variable and never commit it to Git.
+The per-process fallback is intended only for standalone demo operation and
+must not be relied upon in production.
 
 ## Relationship to XPRisk
 

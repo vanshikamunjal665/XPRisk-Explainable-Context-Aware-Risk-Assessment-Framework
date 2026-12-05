@@ -762,7 +762,7 @@ def test_the_demo_application_pins_its_direct_dependencies_exactly():
 
     lines = [line.strip() for line in (REPO / "demo-app" / "app" / "requirements.txt").read_text().splitlines()
              if line.strip() and not line.lstrip().startswith("#")]
-    assert lines == ["Flask==3.1.3", "Werkzeug==3.1.9"]
+    assert lines == ["Flask==3.1.3", "Flask-WTF==1.2.2", "Werkzeug==3.1.9"]
 
 
 @pytest.mark.unit

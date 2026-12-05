@@ -92,6 +92,7 @@ class Settings:
     require_api_token: bool = False
     scenario: str = "clean"
     log_level: str = "INFO"
+    csrf_secret_key: str | None = None
     available_scenarios: frozenset[str] = field(default_factory=lambda: VALID_SCENARIOS)
 
     @classmethod
@@ -119,4 +120,5 @@ class Settings:
             require_api_token=_read_bool("DEMO_REQUIRE_API_TOKEN", False),
             scenario=scenario,
             log_level=os.getenv("DEMO_LOG_LEVEL", "INFO").upper(),
+            csrf_secret_key=os.getenv("DEMO_CSRF_SECRET_KEY"),
         )

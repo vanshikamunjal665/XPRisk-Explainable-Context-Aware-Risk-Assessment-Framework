@@ -28,6 +28,8 @@ _spec.loader.exec_module(_module)
 
 from xprisk_demo_app_under_test.config import Settings  # noqa: E402
 from xprisk_demo_app_under_test.main import create_app  # noqa: E402
+from flask import jsonify  # noqa: E402
+from flask_wtf.csrf import generate_csrf  # noqa: E402
 from xprisk_demo_app_under_test.services.greeting import (  # noqa: E402
     calculate,
     describe_operation,
@@ -79,6 +81,39 @@ def test_application_rejects_invalid_requests(client):
 
     assert client.get("/does-not-exist").status_code == 404
     assert client.post("/api/info").status_code == 405
+
+
+@pytest.mark.unit
+def test_state_changing_routes_require_and_accept_csrf_tokens():
+    app = create_app(
+        Settings(
+            environment="test",
+            csrf_secret_key="test-only-csrf-secret",
+        )
+    )
+
+    @app.post("/test-state-change")
+    def state_change():
+        return jsonify({"changed": True})
+
+    @app.get("/test-csrf-token")
+    def csrf_token():
+        return jsonify({"token": generate_csrf()})
+
+    client = app.test_client()
+    assert client.post("/test-state-change").status_code == 400
+    assert client.post(
+        "/test-state-change",
+        headers={"X-CSRFToken": "invalid"},
+    ).status_code == 400
+
+    token = client.get("/test-csrf-token").get_json()["token"]
+    response = client.post(
+        "/test-state-change",
+        headers={"X-CSRFToken": token},
+    )
+    assert response.status_code == 200
+    assert response.get_json() == {"changed": True}
 
 
 @pytest.mark.unit
