@@ -284,3 +284,33 @@ class FindingHistory(Base):
     recurrence_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     #: Resolved and not yet seen again in a compatible assessment.
     awaiting_recurrence: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class GitHubAssessmentJob(Base):
+    """Durable state for one dashboard-triggered GitHub Actions assessment."""
+
+    __tablename__ = "github_assessment_jobs"
+    __table_args__ = (
+        UniqueConstraint("request_id", name="uq_github_assessment_request"),
+        Index("ix_github_assessment_status", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    request_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    repository: Mapped[str] = mapped_column(String(255), nullable=False)
+    workflow: Mapped[str] = mapped_column(String(255), nullable=False)
+    ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    scenario: Mapped[str] = mapped_column(String(32), nullable=False)
+    environment: Mapped[str] = mapped_column(String(32), nullable=False)
+    exposure: Mapped[str] = mapped_column(String(32), nullable=False)
+    change_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    branch: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    github_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    head_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    scanner_statuses: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
+    deployment_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)

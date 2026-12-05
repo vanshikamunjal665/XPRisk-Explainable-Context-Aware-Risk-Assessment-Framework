@@ -34,6 +34,8 @@
 
 name: xprisk
 
+run-name: XPRisk ${{ inputs.request_id || github.run_id }}
+
 on:
   pull_request:
     branches: [main]
@@ -51,6 +53,10 @@ on:
         type: choice
         options: [production, staging, development]
         default: production
+      request_id:
+        description: "Correlation ID supplied by the XPRisk dashboard"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -79,6 +85,7 @@ env:
   XPRISK_SCENARIO: ${{ inputs.scenario || vars.XPRISK_SCENARIO || 'app' }}
   XPRISK_ENVIRONMENT: ${{ inputs.environment || (github.event_name == 'pull_request' && 'staging') || vars.XPRISK_ENVIRONMENT || 'production' }}
   XPRISK_EXPOSURE: ${{ vars.XPRISK_EXPOSURE || 'internet-facing' }}
+  XPRISK_REQUEST_ID: ${{ inputs.request_id || '' }}
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
 jobs:

@@ -264,6 +264,21 @@ class XPRiskClient:
 
         return self._request("POST", "/risk/evaluate", json=body)
 
+    def start_github_assessment(self, body: dict) -> dict:
+        """Dispatch one server-side GitHub Actions assessment."""
+
+        return self._request("POST", "/github-assessments", json=body)
+
+    def github_assessment_status(self, job_id: int) -> dict:
+        """Poll one durable GitHub Actions assessment job."""
+
+        return self._get(f"/github-assessments/{int(job_id)}")
+
+    def github_assessment_result(self, job_id: int) -> dict:
+        """Read a completed result without dispatching or polling GitHub."""
+
+        return self._get(f"/github-assessments/{int(job_id)}/result")
+
     def close(self) -> None:
         self._http.close()
 

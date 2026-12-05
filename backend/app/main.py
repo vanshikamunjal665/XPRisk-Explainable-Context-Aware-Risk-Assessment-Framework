@@ -55,6 +55,7 @@ from backend.app.api.deployments import router as deployments_router
 from backend.app.api.explanations import router as explanations_router
 from backend.app.api.analytics import router as analytics_router
 from backend.app.api.findings import router as findings_router
+from backend.app.api.github_assessments import router as github_assessments_router
 from backend.app.api.risk import router as risk_router
 from backend.app.api.scan import router as scan_router
 from backend.app.api.trends import router as trends_router
@@ -81,6 +82,7 @@ logger = logging.getLogger(__name__)
 PROTECTED_ROUTERS = (
     scan_router, risk_router, deployments_router, findings_router, explanations_router, trends_router,
     analytics_router,
+    github_assessments_router,
 )
 
 

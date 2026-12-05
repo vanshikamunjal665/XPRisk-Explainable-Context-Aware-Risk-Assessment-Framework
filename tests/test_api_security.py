@@ -210,6 +210,9 @@ EXPECTED = {
     "/analytics/risk-trends": {"get"},
     "/analytics/scanners": {"get"},
     "/analytics/assessments/{deployment_id}/comparison": {"get"},
+    "/github-assessments": {"post"},
+    "/github-assessments/{job_id}": {"get"},
+    "/github-assessments/{job_id}/result": {"get"},
 }
 
 
@@ -222,7 +225,7 @@ def test_openapi_lists_every_implemented_endpoint():
     for path, ops in schema["paths"].items():
         for method, op in ops.items():
             assert op.get("summary"), f"{method.upper()} {path} has no summary"
-            ok = op["responses"].get("200") or op["responses"].get("201")
+            ok = op["responses"].get("200") or op["responses"].get("201") or op["responses"].get("202")
             assert ok and "content" in ok, f"{method.upper()} {path} has no typed success response"
     for path in ("/deployments/{deployment_id}", "/risk/{deployment_id}", "/explanation/{deployment_id}",
                  "/analytics/assessments/{deployment_id}/comparison"):

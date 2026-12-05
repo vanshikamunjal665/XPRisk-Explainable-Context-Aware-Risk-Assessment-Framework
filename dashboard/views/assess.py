@@ -22,6 +22,7 @@ from dashboard.transforms import CHANGE_STATUSES, ENVIRONMENTS, EXPOSURES, deriv
 RESULT_KEY = "last_assessment"
 PRESET_MODE = "Recorded fixture preset"
 UPLOAD_MODE = "Upload scanner reports"
+GITHUB_MODE = "Run GitHub Actions Assessment"
 ORIGIN_LABELS = {
     "REAL": "REAL - output of an actual scanner run against this deployment",
     "FIXTURE": "FIXTURE - recorded, sample or test data",
@@ -29,11 +30,11 @@ ORIGIN_LABELS = {
 
 
 def render(client: XPRiskClient) -> None:
-    header("New Assessment", "Score scanner reports with POST /risk/evaluate")
-    st.caption("The API parses the reports with the scanners' own parsers, scores them with the configured risk "
-               "engine and coverage policy, and stores the assessment. It does not run any scanner.")
+    header("New Assessment", "Use fixtures, uploaded reports, or a verified GitHub Actions run")
+    st.caption("Fixture and upload modes use the API's scanner parsers, risk engine and coverage policy. "
+               "GitHub Actions mode runs the configured workflow and imports its verified reports.")
 
-    mode = st.radio("Evidence source", [PRESET_MODE, UPLOAD_MODE], horizontal=True, key="a_mode")
+    mode = st.radio("Evidence source", [PRESET_MODE, UPLOAD_MODE, GITHUB_MODE], horizontal=True, key="a_mode")
     with st.form("assessment"):
         c1, c2, c3 = st.columns(3)
         environment = c1.selectbox("Environment", ENVIRONMENTS, index=2, key="a_env")
@@ -49,7 +50,7 @@ def render(client: XPRiskClient) -> None:
                         "<span style='opacity:.75'>fixed for presets - recorded output is never presented as a live scan</span>",
                         unsafe_allow_html=True)
             st.caption(FIXTURE_PRESETS[preset].note)
-        else:
+        elif mode == UPLOAD_MODE:
             st.markdown("**Scanner reports** - each file is the scanner's own JSON output, unchanged.")
             u = st.columns(len(SCANNERS))
             files = {s: u[i].file_uploader(s.capitalize(), type=["json"], key=f"a_file_{s}") for i, s in enumerate(SCANNERS)}
@@ -59,6 +60,17 @@ def render(client: XPRiskClient) -> None:
             failed = f1.multiselect("Scanners that ran but did not complete (count against coverage)",
                                     SCANNERS, key="a_failed")
             failure_status = f2.selectbox("Failure status", FAILURE_STATUSES, key="a_failure_status")
+        else:
+            scenario = st.selectbox(
+                "GitHub Actions scenario",
+                ["clean", "insecure", "app"],
+                index=2,
+                key="a_github_scenario",
+            )
+            st.info(
+                "The backend dispatches the fixed repository workflow. GitHub credentials stay on the backend; "
+                "scanner reports are imported only after the run and artifacts are verified."
+            )
 
         submitted = st.form_submit_button("Run assessment", type="primary")
 
@@ -66,27 +78,75 @@ def render(client: XPRiskClient) -> None:
         try:
             if mode == PRESET_MODE:
                 body = build_preset_request(preset, environment=environment, exposure=exposure,
-                                            change_status=change_status, branch=branch, commit_id=commit_id)
-            else:
+                                             change_status=change_status, branch=branch, commit_id=commit_id)
+            elif mode == UPLOAD_MODE:
                 uploads = {s: parse_report(f.getvalue(), filename=f.name) for s, f in files.items() if f is not None}
                 body = build_upload_request(
                     uploads, data_origin=origin, environment=environment, exposure=exposure,
                     change_status=change_status, failed={s: failure_status for s in failed},
                     branch=branch, commit_id=commit_id, targets={s: f.name for s, f in files.items() if f is not None},
                 )
+            else:
+                body = {
+                    "scenario": scenario,
+                    "environment": environment,
+                    "exposure": exposure,
+                    "change_status": change_status,
+                    "branch": branch,
+                    "commit_id": commit_id or None,
+                }
         except ReportError as exc:
             st.error(str(exc))
             return
         try:
-            with st.spinner("Scoring and storing the assessment…"):
-                st.session_state[RESULT_KEY] = client.evaluate(body)
+            if mode == GITHUB_MODE:
+                with st.spinner("Dispatching GitHub Actions assessment…"):
+                    job = client.start_github_assessment(body)
+                st.session_state["github_assessment_job"] = job
+                st.session_state.pop(RESULT_KEY, None)
+            else:
+                with st.spinner("Scoring and storing the assessment…"):
+                    st.session_state[RESULT_KEY] = client.evaluate(body)
         except ApiError as exc:
             show_api_error(exc, base_url=client.base_url, what="the assessment")
             return
 
+    if mode == GITHUB_MODE:
+        job = st.session_state.get("github_assessment_job")
+        if job:
+            _github_status_fragment(client, int(job["id"]))
+
     result = st.session_state.get(RESULT_KEY)
     if result:
         render_result(result)
+
+
+def _render_github_status(client: XPRiskClient, job_id: int) -> None:
+    """Poll a durable job; Streamlit fragments refresh this every five seconds."""
+    try:
+        job = client.github_assessment_status(job_id)
+    except ApiError as exc:
+        show_api_error(exc, base_url=client.base_url, what="the GitHub assessment")
+        return
+    st.session_state["github_assessment_job"] = job
+    st.markdown(f"**GitHub Actions status:** `{job.get('status', 'UNKNOWN')}`")
+    scanners = job.get("scanner_statuses") or {}
+    if scanners:
+        st.write("Scanner statuses:", ", ".join(f"{name}: {value}" for name, value in scanners.items()))
+    if job.get("error"):
+        st.error(job["error"])
+    if job.get("status") == "COMPLETED" and job.get("result"):
+        st.session_state[RESULT_KEY] = job["result"]
+    elif job.get("status") not in {"COMPLETED", "FAILED"}:
+        st.caption("This panel polls the backend automatically. You can also refresh the page manually.")
+
+
+def _github_status_fragment(client: XPRiskClient, job_id: int) -> None:
+    fragment = getattr(st, "fragment", None)
+    if fragment is None:
+        _render_github_status(client, job_id)
+    else:
+        fragment(lambda: _render_github_status(client, job_id), run_every="5s")()
 
 
 def render_result(result: dict) -> None:

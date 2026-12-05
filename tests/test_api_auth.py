@@ -48,6 +48,9 @@ PROTECTED_REQUESTS = [
     ("GET", "/analytics/assessments/1/comparison"),
     ("POST", "/scan"),
     ("POST", "/risk/evaluate"),
+    ("POST", "/github-assessments"),
+    ("GET", "/github-assessments/1"),
+    ("GET", "/github-assessments/1/result"),
 ]
 
 
@@ -231,14 +234,22 @@ def test_no_route_escapes_the_check():
     client = TestClient(app, raise_server_exceptions=False)
     schema = app.openapi()
     operations = {(m.upper(), path) for path, ops in schema["paths"].items() for m in ops}
-    assert operations - {("GET", "/health")} == {(m, p.replace("/1", "/{deployment_id}")) for m, p in PROTECTED_REQUESTS}
+    expected = set()
+    for method, path in PROTECTED_REQUESTS:
+        if path.startswith("/github-assessments/"):
+            path = path.replace("/1", "/{job_id}")
+        else:
+            path = path.replace("/1", "/{deployment_id}")
+        expected.add((method, path))
+    assert operations - {("GET", "/health")} == expected
     for method, path in sorted(operations):
         op = schema["paths"][path][method.lower()]
         if path == "/health":
             assert "security" not in op
             continue
         assert op.get("security") == [{"HTTPBearer": []}], f"{method} {path} does not declare the bearer scheme"
-        assert send(client, method, path.replace("{deployment_id}", "1")).status_code == 401, f"{method} {path}"
+        request_path = path.replace("{deployment_id}", "1").replace("{job_id}", "1")
+        assert send(client, method, request_path).status_code == 401, f"{method} {path}"
 
 
 @pytest.mark.integration

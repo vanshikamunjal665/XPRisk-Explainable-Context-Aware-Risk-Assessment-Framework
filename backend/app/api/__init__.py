@@ -18,8 +18,10 @@ Router                  Status      Endpoints
 ``findings``            **done**    ``GET /findings`` (search across deployments)
 ``analytics``           **done**    ``GET /analytics/overview``, ``/analytics/findings/lifecycle``,
                                     ``/analytics/findings/{new,resolved,recurring}``,
-                                    ``/analytics/risk-trends``, ``/analytics/scanners``,
-                                    ``/analytics/assessments/{id}/comparison`` (Phase 17)
+                                     ``/analytics/risk-trends``, ``/analytics/scanners``,
+                                     ``/analytics/assessments/{id}/comparison`` (Phase 17)
+``github_assessments``  **done**    ``POST /github-assessments``, ``GET /github-assessments/{id}``,
+                                     ``GET /github-assessments/{id}/result``
 ======================  ==========  ==========================================
 
 ``GET /health`` lives directly in ``main.py`` because it must answer even when

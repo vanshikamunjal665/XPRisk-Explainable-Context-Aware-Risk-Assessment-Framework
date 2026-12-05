@@ -56,6 +56,7 @@ BASELINE_REVISION = "0001"
 
 #: Tables owned by the migrations.
 _TABLES = ("deployments", "findings", "risk_factors")
+_JOB_TABLE = "github_assessment_jobs"
 
 #: Columns per table at each revision, used only to recognise a database that
 #: has tables but no ``alembic_version``. A test checks this against the
@@ -93,6 +94,9 @@ KNOWN_SCHEMAS["0005"] = {
     **KNOWN_SCHEMAS["0004"],
     "deployments": KNOWN_SCHEMAS["0004"]["deployments"] | {"project"},
 }
+# 0006 adds a job table; the legacy-adoption check concerns only the original
+# XPRisk tables, so its column contract remains unchanged.
+KNOWN_SCHEMAS["0006"] = dict(KNOWN_SCHEMAS["0005"])
 
 
 class SchemaMismatchError(RuntimeError):
@@ -151,8 +155,11 @@ def _detect_unversioned_revision(connection: Connection) -> str | None:
             f"database has only some XPRisk tables ({sorted(ours)}); refusing to guess a revision"
         )
     columns = {table: frozenset(c["name"] for c in inspector.get_columns(table)) for table in _TABLES}
+    job_table_present = _JOB_TABLE in present
     for revision, schema in KNOWN_SCHEMAS.items():
         if columns == schema:
+            if revision == "0005" and job_table_present:
+                return "0006"
             return revision
     differences = {
         table: {

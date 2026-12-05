@@ -54,6 +54,9 @@ DOCUMENTED_ROUTES = frozenset({
     "/analytics/risk-trends",
     "/analytics/scanners",
     "/analytics/assessments/{deployment_id}/comparison",
+    "/github-assessments",
+    "/github-assessments/{job_id}",
+    "/github-assessments/{job_id}/result",
 })
 
 #: FastAPI mounts these on every application whether or not they are wanted.

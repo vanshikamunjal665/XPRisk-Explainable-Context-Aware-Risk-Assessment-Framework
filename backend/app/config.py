@@ -109,6 +109,12 @@ class AppSettings(BaseSettings):
     #: Failed authentications per client allowed within the window before 429.
     xprisk_auth_max_failures: int = Field(default=10, ge=1, le=100_000)
     xprisk_auth_failure_window_seconds: int = Field(default=60, ge=1, le=86_400)
+    github_actions_token: SecretStr | None = Field(default=None, alias="GITHUB_ACTIONS_TOKEN")
+    github_repository: str | None = Field(default=None, alias="GITHUB_REPOSITORY")
+    github_workflow: str = Field(default="xprisk.yml", alias="GITHUB_WORKFLOW")
+    github_ref: str = Field(default="main", alias="GITHUB_REF")
+    github_api_url: str = Field(default="https://api.github.com", alias="GITHUB_API_URL")
+    github_max_active_assessments: int = Field(default=4, ge=1, le=100)
 
     @field_validator("xprisk_api_tokens_file", mode="before")
     @classmethod

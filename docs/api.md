@@ -37,6 +37,9 @@ anywhere but a developer machine.
 | `GET /analytics/risk-trends` | done | Score, base score, uplift, coverage and a change attributed only between compatible assessments |
 | `GET /analytics/scanners` | done | Per-scanner run statuses, lifecycle counts, severity and package/rule breakdowns |
 | `GET /analytics/assessments/{id}/comparison` | done | One assessment against its baseline or `?against=` another, or why they cannot be compared |
+| `POST /github-assessments` | done | Dispatch the fixed GitHub Actions assessment workflow |
+| `GET /github-assessments/{id}` | done | Poll workflow, scanner, and import status |
+| `GET /github-assessments/{id}/result` | done | Read the persisted completed assessment result |
 
 ---
 
@@ -444,6 +447,43 @@ needs no CORS entry.
 ```json
 { "status": "healthy", "app": "XPRisk", "environment": "development", "database": "ok" }
 ```
+
+## GitHub Actions assessments
+
+The dashboard's **Run GitHub Actions Assessment** option dispatches the fixed
+`GITHUB_WORKFLOW` in `GITHUB_REPOSITORY`. The backend stores a durable job,
+polls the workflow run, verifies its repository, workflow, branch, commit,
+correlation ID, and scanner manifests, then imports the four scanner reports
+through the same `ScanService.evaluate` path used by `POST /risk/evaluate`.
+Polling is safe to repeat; a database claim prevents duplicate imports.
+
+Required Render backend variables:
+
+| Variable | Description |
+|---|---|
+| `GITHUB_ACTIONS_TOKEN` | Fine-grained token with Actions read/write for the repository (workflow dispatch, run listing and artifact download); never expose this to Streamlit |
+| `GITHUB_REPOSITORY` | Fixed `owner/repository` allow-list value |
+| `GITHUB_WORKFLOW` | Workflow filename, normally `xprisk.yml` |
+| `GITHUB_REF` | Branch/ref to dispatch, normally `main` |
+| `DATABASE_URL` | Persistent Render PostgreSQL database; job state must not use ephemeral SQLite |
+| `XPRISK_API_TOKEN` or `XPRISK_API_TOKENS_FILE` | Dashboard token with both `read` and `write` scopes |
+
+Run `python -m backend.app.database.init_db` (or the deployment's migration
+step) before serving traffic so revision `0006` creates
+`github_assessment_jobs`. On GitHub, retain the existing scanner artifacts and
+configure the existing Sonar variables/secrets as documented in `docs/ci-cd.md`.
+The workflow's `request_id` input is shown in its run name and is written into
+each scanner `status.json` through `XPRISK_REQUEST_ID`.
+
+The API endpoints are:
+
+* `POST /github-assessments` — dispatch and return a queued job (`write`).
+* `GET /github-assessments/{id}` — poll workflow and import status (`read`).
+* `GET /github-assessments/{id}/result` — read the stored job/result without
+  polling GitHub (`read`).
+
+GitHub Actions remains asynchronous. Missing, expired, mismatched, or failed
+scanner artifacts fail the job and are never treated as clean scans.
 
 `database` is `"ok"` or `"unavailable"`. It is a reachability probe
 (`SELECT 1`), not a deep check.

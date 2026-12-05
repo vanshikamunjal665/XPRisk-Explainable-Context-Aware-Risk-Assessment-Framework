@@ -1084,6 +1084,7 @@ def cmd_record_scan(args: argparse.Namespace) -> int:
             "tool_version": args.tool_version,
             "commit": args.commit or os.environ.get("GITHUB_SHA"),
             "run_id": os.environ.get("GITHUB_RUN_ID"),
+            "request_id": os.environ.get("XPRISK_REQUEST_ID"),
             "recorded_at": _now(),
             "error": scrub(error)[:2000] if error else None,
         }

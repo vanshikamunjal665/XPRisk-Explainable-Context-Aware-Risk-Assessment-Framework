@@ -582,7 +582,7 @@ WARNING and SAFE.
 | Risk Analysis | `GET /risk/{id}` | Score, score band and final decision, base score, context uplift (and whether the cap bound), thresholds, coverage, ranked contributions |
 | Explainability | `GET /explanation/{id}` | The stored headline, reasons for the decision, recommended action, coverage actions, findings to fix, summary and derivation steps — rebuilt by the API, never by the dashboard |
 | Historical Analytics | `GET /analytics/*` | Finding lifecycle (NEW, PERSISTENT, RESOLVED, RECURRING, UNKNOWN) with first/last seen, risk trends whose changes are labelled only between compatible assessments, per-scanner history, and assessment comparison that explains incompatibility (Phase 17) |
-| New Assessment | `POST /risk/evaluate` | Submit a recorded preset (always FIXTURE) or upload scanner JSON (REAL or FIXTURE must be chosen); shows score, decision, coverage and explanation |
+| New Assessment | `POST /risk/evaluate` or `POST /github-assessments` | Submit a recorded preset, upload scanner JSON, or dispatch the fixed GitHub Actions workflow; shows score, decision, coverage and explanation |
 
 The selected view and deployment are in the URL (`?view=risk&deployment=7`), so
 any screen can be bookmarked.

@@ -65,7 +65,7 @@ from backend.app.services.storage_service import IncompleteAssessmentRecord, Sto
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TABLES = ("deployments", "findings", "risk_factors")
 #: The latest revision. Every revision must also be listed in KNOWN_SCHEMAS.
-HEAD = "0005"
+HEAD = "0006"
 
 
 def _columns(url: str) -> dict[str, frozenset[str]]:
