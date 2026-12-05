@@ -129,10 +129,29 @@ def _render_github_status(client: XPRiskClient, job_id: int) -> None:
         show_api_error(exc, base_url=client.base_url, what="the GitHub assessment")
         return
     st.session_state["github_assessment_job"] = job
+    st.caption(
+        f"Repository: `{job.get('repository', '')}` · "
+        f"Workflow: `{job.get('workflow', '')}` · "
+        f"Branch/ref: `{job.get('branch') or job.get('ref', '')}`"
+    )
+    run_id = job.get("github_run_id")
+    head_sha = job.get("head_sha")
+    if run_id or head_sha:
+        st.caption(
+            f"Workflow run: `{run_id or 'not assigned yet'}` · "
+            f"Commit: `{head_sha or 'not available yet'}`"
+        )
     st.markdown(f"**GitHub Actions status:** `{job.get('status', 'UNKNOWN')}`")
     scanners = job.get("scanner_statuses") or {}
     if scanners:
-        st.write("Scanner statuses:", ", ".join(f"{name}: {value}" for name, value in scanners.items()))
+        counts = job.get("scanner_finding_counts") or {}
+        st.write(
+            "Scanner results:",
+            ", ".join(
+                f"{name}: {value} ({int(counts.get(name, 0))} findings)"
+                for name, value in scanners.items()
+            ),
+        )
     if job.get("error"):
         st.error(job["error"])
     if job.get("status") == "COMPLETED" and job.get("result"):

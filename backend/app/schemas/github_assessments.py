@@ -31,11 +31,15 @@ class GitHubAssessmentResponse(BaseModel):
     repository: str
     workflow: str
     ref: str
+    branch: str = ""
     scenario: str
     environment: str
+    exposure: str = ""
+    change_status: str = ""
     github_run_id: str | None = None
     head_sha: str | None = None
     scanner_statuses: dict[str, Any] = Field(default_factory=dict)
+    scanner_finding_counts: dict[str, int] = Field(default_factory=dict)
     deployment_id: int | None = None
     error: str | None = None
     result: dict[str, Any] | None = None

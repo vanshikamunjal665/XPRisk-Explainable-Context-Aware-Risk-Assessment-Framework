@@ -112,3 +112,48 @@ def test_client_rejects_artifact_url_outside_configured_github(tmp_path):
     with pytest.raises(GitHubActionsError, match="outside"):
         client.download_artifact("https://attacker.invalid/artifact.zip")
     client.close()
+
+
+@pytest.mark.unit
+def test_job_response_preserves_run_metadata_and_finding_counts(tmp_path):
+    service = GitHubActionsService(settings(tmp_path), scan_service=object())
+    job = GitHubAssessmentJob(
+        id=7,
+        request_id="abc123",
+        repository="example/xprisk",
+        workflow="xprisk.yml",
+        ref="main",
+        scenario="app",
+        environment="production",
+        exposure="internet-facing",
+        change_status="new",
+        branch="main",
+        status="COMPLETED",
+        github_run_id="42",
+        head_sha="a" * 40,
+        scanner_statuses={
+            "gitleaks": "SUCCESS",
+            "trivy": "SUCCESS",
+            "checkov": "FAILED",
+            "sonarqube": "NOT_CONFIGURED",
+        },
+        result={
+            "deployment_id": 9,
+            "finding_count": 3,
+            "scanner_finding_counts": {"gitleaks": 2, "trivy": 1, "checkov": 0, "sonarqube": 0},
+        },
+    )
+
+    response = service._job_dict(job)
+
+    assert response["repository"] == "example/xprisk"
+    assert response["workflow"] == "xprisk.yml"
+    assert response["branch"] == "main"
+    assert response["github_run_id"] == "42"
+    assert response["head_sha"] == "a" * 40
+    assert response["scanner_finding_counts"] == {
+        "gitleaks": 2,
+        "trivy": 1,
+        "checkov": 0,
+        "sonarqube": 0,
+    }

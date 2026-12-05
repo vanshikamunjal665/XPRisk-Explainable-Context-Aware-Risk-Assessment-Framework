@@ -169,11 +169,15 @@ class GitHubActionsService:
             "repository": job.repository,
             "workflow": job.workflow,
             "ref": job.ref,
+            "branch": job.branch,
             "scenario": job.scenario,
             "environment": job.environment,
+            "exposure": job.exposure,
+            "change_status": job.change_status,
             "github_run_id": job.github_run_id,
             "head_sha": job.head_sha,
             "scanner_statuses": job.scanner_statuses or {},
+            "scanner_finding_counts": (job.result or {}).get("scanner_finding_counts", {}),
             "deployment_id": job.deployment_id,
             "error": job.error,
             "result": job.result,
@@ -421,6 +425,13 @@ class GitHubActionsService:
                     )
                 )
                 result = outcome_payload(outcome)
+                result["scanner_finding_counts"] = {
+                    scanner: int(item.finding_count or 0)
+                    for scanner, item in inputs.scanners.items()
+                }
+                result["scanner_finding_counts"].update(
+                    {scanner: 0 for scanner in inputs.not_configured}
+                )
                 with session_scope(self.scan_service.storage.session_factory) as session:
                     job = session.get(GitHubAssessmentJob, job_id)
                     if job:
