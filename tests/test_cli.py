@@ -920,7 +920,7 @@ def test_verdict_reports_the_policy_result(tmp_path, capsys, monkeypatch):
 def _sonar_args(tmp_path, transport, **overrides):
     task = tmp_path / "report-task.txt"
     task.write_text("projectKey=xprisk\nceTaskId=AX1\n", encoding="utf-8")
-    values = dict(project_key="xprisk", host_url="https://sonar.example", report_task=str(task), timeout=5.0,
+    values = dict(project_key="xprisk", scope="demo-app/app", host_url="https://sonar.example", report_task=str(task), timeout=5.0,
                   poll_interval=0.0, output=str(tmp_path / "sonar.json"), transport=transport)
     values.update(overrides)
     return argparse.Namespace(**values)
@@ -938,7 +938,14 @@ def test_sonarqube_issues_waits_and_pages(tmp_path, monkeypatch):
             status = "IN_PROGRESS" if calls.count("/api/ce/task") == 1 else "SUCCESS"
             return httpx.Response(200, json={"task": {"status": status}})
         page = int(request.url.params["p"])
-        issues = [{"rule": f"r{page}-{i}", "severity": "MAJOR"} for i in range(500 if page == 1 else 3)]
+        issues = [
+            {
+                "rule": f"r{page}-{i}",
+                "severity": "MAJOR",
+                "component": f"xprisk:demo-app/app/module_{page}_{i}.py",
+            }
+            for i in range(500 if page == 1 else 3)
+        ]
         return httpx.Response(200, json={"issues": issues, "paging": {"total": 503}})
 
     assert cli.cmd_sonarqube_issues(_sonar_args(tmp_path, httpx.MockTransport(handler))) == 0

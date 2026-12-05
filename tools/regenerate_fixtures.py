@@ -135,14 +135,42 @@ def main(argv: list[str]) -> int:
         print("usage: regenerate_fixtures.py <raw-checkov.json> <target-fixture.json>")
         return 2
 
-    raw_path = Path(argv[1])
-    target = Path(argv[2])
+    repo_root = Path(__file__).resolve().parent.parent
+    raw_candidate = Path(argv[1])
+    target_candidate = Path(argv[2])
+
+    # Resolve without following symlinks to reduce link-based escapes, then validate containment.
+    raw_path = raw_candidate.resolve(strict=False)
+    target_path = target_candidate.resolve(strict=False)
+
+    try:
+        raw_path.relative_to(repo_root)
+    except ValueError:
+        print(f"error: raw input must be inside the repository: {repo_root}", file=sys.stderr)
+        return 2
+    try:
+        target_path.relative_to(repo_root)
+    except ValueError:
+        print(f"error: target output must be inside the repository: {repo_root}", file=sys.stderr)
+        return 2
+
+    if raw_path.is_symlink():
+        print("error: raw input must not be a symbolic link", file=sys.stderr)
+        return 2
+    if not raw_path.is_file():
+        print(f"error: raw input is not a file: {raw_path}", file=sys.stderr)
+        return 2
 
     raw = json.loads(read_json_text(raw_path))
     reports = annotate(slim_report(raw), "checkov 3.3.22")
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(reports, indent=2) + "\n", encoding="utf-8")
+    # Ensure target parent stays inside repo (already checked) and do not allow writing through symlink dirs in an odd way.
+    target_parent = target_path.parent
+    if target_parent.exists() and target_parent.is_symlink():
+        print("error: target parent directory must not be a symbolic link", file=sys.stderr)
+        return 2
+    target_parent.mkdir(parents=True, exist_ok=True)
+    target_path.write_text(json.dumps(reports, indent=2) + "\n", encoding="utf-8")
 
     count = sum(len(r["results"]["failed_checks"]) for r in reports)
     severities = {
@@ -150,7 +178,7 @@ def main(argv: list[str]) -> int:
         for r in reports
         for c in r["results"]["failed_checks"]
     }
-    print(f"Wrote {target} with {count} failed checks")
+    print(f"Wrote {target_path} with {count} failed checks")
     print(f"severity values present: {sorted(severities)}")
     return 0
 

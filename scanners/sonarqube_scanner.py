@@ -30,6 +30,64 @@ SEVERITY_MAP = {
 }
 
 
+def filter_issues_for_scope(
+    payload: Any,
+    scopes: tuple[str, ...] | list[str],
+) -> dict[str, Any]:
+    """Keep only issues inside the selected scenario's source scope.
+
+    The function fails closed for missing, malformed, or out-of-scope
+    components. Silently dropping an issue could hide a genuine finding.
+    """
+
+    if not isinstance(payload, dict) or not isinstance(payload.get("issues"), list):
+        raise ValueError("expected an object with an 'issues' array")
+    allowed = tuple(_normalise_scope(scope) for scope in scopes if str(scope).strip())
+    if not allowed:
+        raise ValueError("at least one SonarQube source scope is required")
+
+    selected: list[dict[str, Any]] = []
+    for index, issue in enumerate(payload["issues"]):
+        if not isinstance(issue, dict):
+            raise ValueError(f"issue {index} is not an object")
+        component = issue.get("component")
+        path = _component_path(component)
+        if not any(path == scope or path.startswith(scope + "/") for scope in allowed):
+            raise ValueError(
+                f"issue {index} component {component!r} is outside the selected "
+                f"SonarQube scope ({', '.join(allowed)})"
+            )
+        selected.append(issue)
+
+    result = dict(payload)
+    result["issues"] = selected
+    result["total"] = len(selected)
+    if isinstance(result.get("paging"), dict):
+        result["paging"] = {**result["paging"], "total": len(selected)}
+    return result
+
+
+def _normalise_scope(scope: str) -> str:
+    value = str(scope).strip().replace("\\", "/").strip("/")
+    parts = value.split("/")
+    if not value or any(part in ("", ".", "..") for part in parts):
+        raise ValueError(f"invalid SonarQube source scope: {scope!r}")
+    return value
+
+
+def _component_path(component: Any) -> str:
+    if not isinstance(component, str) or not component.strip():
+        raise ValueError("SonarQube issue has no component path")
+    value = component.strip().replace("\\", "/")
+    if ":" in value:
+        _, value = value.split(":", 1)
+    value = value.strip("/")
+    parts = value.split("/")
+    if not value or any(part in ("", ".", "..") for part in parts):
+        raise ValueError(f"invalid SonarQube component path: {component!r}")
+    return value
+
+
 @dataclass
 class SonarQubeFinding:
     rule: str | None = None

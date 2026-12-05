@@ -75,7 +75,7 @@ case "$scanner" in
     ;;
   sonarqube)
     cmd=("$py" -m backend.app.cli sonarqube-issues --project-key "${SONAR_PROJECT_KEY:-}"
-         --timeout "$limit" --output "$raw")
+         --scope "${SONAR_SCOPE:-}" --timeout "$limit" --output "$raw")
     ;;
   *)
     echo "unknown scanner: $scanner" >&2

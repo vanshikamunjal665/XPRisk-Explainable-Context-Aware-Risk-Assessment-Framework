@@ -1285,6 +1285,7 @@ def cmd_sonarqube_issues(args: argparse.Namespace) -> int:
     """
 
     import httpx
+    from scanners.sonarqube_scanner import filter_issues_for_scope
 
     token = os.environ.get("SONAR_TOKEN") or ""
     host = (args.host_url or os.environ.get("SONAR_HOST_URL") or "").rstrip("/")
@@ -1335,8 +1336,18 @@ def cmd_sonarqube_issues(args: argparse.Namespace) -> int:
     except (httpx.HTTPError, ValueError) as exc:
         _err(f"SonarQube API request failed ({exc.__class__.__name__})")
         return EXIT_ERROR
-    _write_json(Path(args.output), {"total": len(issues), "issues": issues})
-    print(f"sonarqube: {len(issues)} open issues for {args.project_key}")
+    payload = {"total": len(issues), "issues": issues}
+    scopes = [part.strip() for part in getattr(args, "scope", "").split(",") if part.strip()]
+    if not scopes:
+        _err("sonarqube-issues requires --scope; refusing to assess project-wide issues")
+        return EXIT_ERROR
+    try:
+        payload = filter_issues_for_scope(payload, scopes)
+    except ValueError as exc:
+        _err(f"sonarqube issue scope validation failed: {exc}")
+        return EXIT_ERROR
+    _write_json(Path(args.output), payload)
+    print(f"sonarqube: {len(payload['issues'])} in-scope open issues for {args.project_key}")
     return EXIT_SAFE
 
 
@@ -1465,6 +1476,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sq = sub.add_parser("sonarqube-issues", help="save a SonarQube project's open issues (token from SONAR_TOKEN)")
     sq.add_argument("--project-key", required=True)
+    sq.add_argument("--scope", required=True,
+                    help="comma-separated repository-relative source scope(s) for the selected scenario")
     sq.add_argument("--host-url", default=None, help="default: SONAR_HOST_URL")
     sq.add_argument("--report-task", default=".scannerwork/report-task.txt")
     sq.add_argument("--timeout", type=float, default=300.0)

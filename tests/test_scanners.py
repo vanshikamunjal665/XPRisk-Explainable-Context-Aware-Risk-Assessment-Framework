@@ -35,6 +35,7 @@ from scanners.gitleaks_scanner import GitleaksScanner, parse_gitleaks_report  # 
 from scanners.sonarqube_scanner import (  # noqa: E402
     SEVERITY_MAP,
     SonarQubeScanner,
+    filter_issues_for_scope,
     parse_issues_payload,
 )
 from scanners.trivy_scanner import TrivyScanner, parse_trivy_report  # noqa: E402
@@ -873,6 +874,38 @@ def test_run_command_passes_the_shim_environment(monkeypatch):
 # --------------------------------------------------------------------------
 # SonarQube
 # --------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_sonarqube_scope_keeps_application_findings_only():
+    payload = {
+        "issues": [
+            {"component": "xprisk:demo-app/app/api/routes.py", "rule": "python:S4502"},
+            {"component": "xprisk:demo-app/app/main.py", "rule": "python:S3516"},
+        ]
+    }
+    filtered = filter_issues_for_scope(payload, ["demo-app/app"])
+    assert len(filtered["issues"]) == 2
+    assert filtered["total"] == 2
+
+
+@pytest.mark.unit
+def test_sonarqube_scope_rejects_unrelated_or_ambiguous_findings():
+    with pytest.raises(ValueError, match="outside"):
+        filter_issues_for_scope(
+            {"issues": [{"component": "xprisk:infrastructure/main.tf"}]},
+            ["demo-app/app"],
+        )
+    with pytest.raises(ValueError, match="no component"):
+        filter_issues_for_scope({"issues": [{"rule": "python:S4502"}]}, ["demo-app/app"])
+
+
+@pytest.mark.unit
+def test_sonarqube_scope_does_not_match_path_prefixes():
+    with pytest.raises(ValueError, match="outside"):
+        filter_issues_for_scope(
+            {"issues": [{"component": "xprisk:demo-app/application/main.py"}]},
+            ["demo-app/app"],
+        )
 
 @pytest.mark.unit
 @pytest.mark.fixture

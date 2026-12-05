@@ -123,6 +123,7 @@ jobs:
             requirements-dev.txt
             backend/requirements.txt
             dashboard/requirements.txt
+            demo-app/app/requirements.txt
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
       - name: Confirm PostgreSQL accepts connections
@@ -141,10 +142,16 @@ jobs:
           else:
               raise SystemExit("PostgreSQL did not accept connections; the database tests cannot run")
           EOF
-      - name: Run the test suite with coverage (SQLite and PostgreSQL)
-        run: python -m pytest -q -p no:cacheprovider --cov --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
-      - name: Upload coverage report
-        if: ${{ !cancelled() }}
+      - name: Run the test suite with framework coverage (SQLite and PostgreSQL)
+        run: python -m pytest -q -p no:cacheprovider --cov --cov-report=xml:framework-coverage.xml --cov-report=term-missing:skip-covered
+      - name: Generate deployable application coverage
+        if: ${{ env.XPRISK_SCENARIO == 'app' }}
+        run: python -m pytest tests/test_demo_app.py -q -p no:cacheprovider --cov=demo-app/app --cov-report=xml:coverage.xml --cov-report=term-missing
+      - name: Confirm fixture scenarios have no application coverage report
+        if: ${{ env.XPRISK_SCENARIO != 'app' }}
+        run: rm -f coverage.xml
+      - name: Upload application coverage report
+        if: ${{ !cancelled() && env.XPRISK_SCENARIO == 'app' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: xprisk-coverage
@@ -326,12 +333,14 @@ jobs:
           cache-dependency-path: backend/requirements.txt
       - name: Install XPRisk
         run: python -m pip install -r backend/requirements.txt
-      - name: Download coverage report
+      - name: Download application coverage report
+        if: ${{ env.XPRISK_SCENARIO == 'app' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: xprisk-coverage
           path: .
-      - name: Validate coverage report
+      - name: Validate application coverage report
+        if: ${{ env.XPRISK_SCENARIO == 'app' }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -364,6 +373,40 @@ jobs:
               sys.exit("coverage.xml contains no <line> elements; no executable coverage data found")
           print(f"coverage.xml validated: line-rate={line_rate:.4f}, lines-covered={lines_covered}, lines-valid={lines_valid}")
           PY
+      - name: Configure SonarQube scenario scope
+        id: scope
+        env:
+          XPRISK_SCENARIO: ${{ env.XPRISK_SCENARIO }}
+        run: |
+          set -euo pipefail
+          common_exclusions="fixtures/**,reports/**,tests/**,infrastructure/scenarios/insecure/**,infrastructure/terraform/**,**/__pycache__/**,**/.venv/**"
+          case "$XPRISK_SCENARIO" in
+            app)
+              scenario="demo-app/app"
+              exclusions="$common_exclusions,demo-app/scenarios/insecure/**"
+              coverage_arg="-Dsonar.python.coverage.reportPaths=coverage.xml"
+              ;;
+            clean)
+              scenario="demo-app/scenarios/clean/code"
+              exclusions="$common_exclusions,demo-app/scenarios/insecure/**"
+              coverage_arg=""
+              ;;
+            insecure)
+              scenario="demo-app/scenarios/insecure/code"
+              exclusions="$common_exclusions"
+              coverage_arg=""
+              ;;
+            *)
+              echo "::error::unknown XPRISK_SCENARIO: $XPRISK_SCENARIO"
+              exit 1
+              ;;
+          esac
+          {
+            echo "sources=$scenario"
+            echo "scope=$scenario"
+            echo "exclusions=$exclusions"
+            echo "coverage_arg=$coverage_arg"
+          } >> "$GITHUB_OUTPUT"
       - name: Check SonarQube configuration
         id: config
         env:
@@ -391,8 +434,11 @@ jobs:
           args: >
             -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
             -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
-            -Dsonar.exclusions=fixtures/**,reports/**,tests/**,demo-app/scenarios/insecure/**,infrastructure/scenarios/insecure/**,infrastructure/terraform/**
-            -Dsonar.python.coverage.reportPaths=coverage.xml
+            -Dsonar.python.version=3.12
+            -Dsonar.sources=${{ steps.scope.outputs.sources }}
+            -Dsonar.tests=tests
+            -Dsonar.exclusions=${{ steps.scope.outputs.exclusions }}
+            ${{ steps.scope.outputs.coverage_arg }}
       - name: Fetch SonarQube issues
         if: ${{ !cancelled() }}
         timeout-minutes: 10
@@ -400,6 +446,7 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
           SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+          SONAR_SCOPE: ${{ steps.scope.outputs.scope }}
           XPRISK_NOT_CONFIGURED: ${{ steps.config.outputs.configured != 'true' && '1' || '' }}
           XPRISK_PRESCAN_ERROR: ${{ steps.config.outputs.configured == 'true' && steps.analysis.outcome != 'success' && 'the SonarQube analysis step failed' || '' }}
         run: bash tools/ci/scan.sh sonarqube . scan-out/sonarqube

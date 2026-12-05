@@ -40,7 +40,9 @@ filterwarnings = [
 
 [tool.coverage.run]
 branch = true
+relative_files = true
 source = [
+    "demo-app/app",
     "backend/app",
     "scanners",
     "normalizer",

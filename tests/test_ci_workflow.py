@@ -179,7 +179,9 @@ def test_tests_job_runs_the_suite_and_the_comparative_check():
     scripts = " ".join(s.get("run", "") for s in steps("tests"))
     assert "pip install -r requirements-dev.txt" in scripts
     assert "pytest" in scripts and "xprisk_comparative.py --check" in scripts
-    assert "--cov" in scripts and "coverage.xml" in scripts
+    assert "--cov" in scripts
+    assert "framework-coverage.xml" in scripts
+    assert "tests/test_demo_app.py" in scripts and "--cov=demo-app/app" in scripts
 
 
 @pytest.mark.unit
@@ -198,7 +200,7 @@ def test_tests_job_runs_the_postgresql_cases():
     assert env["XPRISK_REQUIRE_POSTGRES_TESTS"] == "1", "a missing URL must fail, not skip"
     names = [s.get("name") for s in steps("tests")]
     ready = names.index("Confirm PostgreSQL accepts connections")
-    assert ready < names.index("Run the test suite with coverage (SQLite and PostgreSQL)")
+    assert ready < names.index("Run the test suite with framework coverage (SQLite and PostgreSQL)")
     assert step("tests", "Confirm PostgreSQL accepts connections").get("timeout-minutes")
 
 
@@ -228,10 +230,23 @@ def test_installation_failures_are_recorded_not_fatal():
 def test_sonarqube_is_optional_but_never_silently_absent():
     config = step("scan-sonarqube", "Check SonarQube configuration")
     assert config["env"]["SONAR_TOKEN"] == "${{ secrets.SONAR_TOKEN }}"
+    scope = step("scan-sonarqube", "Configure SonarQube scenario scope")
+    assert scope["id"] == "scope"
+    assert "demo-app/app" in scope["run"]
+    assert "demo-app/scenarios/clean/code" in scope["run"]
+    assert "demo-app/scenarios/insecure/code" in scope["run"]
+    assert "backend/app" not in scope["run"]
+    assert "scanners" not in scope["run"]
+    assert "normalizer" not in scope["run"]
+    assert "risk_engine" not in scope["run"]
+    assert "explainability" not in scope["run"]
     analysis = step("scan-sonarqube", "SonarQube analysis")
     assert analysis["if"] == "${{ steps.config.outputs.configured == 'true' }}"
+    assert "-Dsonar.sources=${{ steps.scope.outputs.sources }}" in analysis["with"]["args"]
+    assert "-Dsonar.tests=tests" in analysis["with"]["args"]
     fetch = step("scan-sonarqube", "Fetch SonarQube issues")
     assert "XPRISK_NOT_CONFIGURED" in fetch["env"] and "XPRISK_PRESCAN_ERROR" in fetch["env"]
+    assert fetch["env"]["SONAR_SCOPE"] == "${{ steps.scope.outputs.scope }}"
     evaluate = step("evaluate", "Evaluate (REAL scanner output only)")
     assert evaluate["env"]["XPRISK_MAY_SKIP"] == "${{ vars.XPRISK_REQUIRE_SONARQUBE == 'true' && '' || 'sonarqube' }}"
 
