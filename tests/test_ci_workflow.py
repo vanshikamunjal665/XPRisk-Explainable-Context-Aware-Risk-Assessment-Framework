@@ -182,6 +182,11 @@ def test_tests_job_runs_the_suite_and_the_comparative_check():
     assert "--cov" in scripts
     assert "framework-coverage.xml" in scripts
     assert "tests/test_demo_app.py" in scripts and "--cov=demo-app/app" in scripts
+    upload = step("tests", "Upload application coverage report")
+    assert upload["with"]["path"] == "framework-coverage.xml"
+    sonar_validation = step("scan-sonarqube", "Validate application coverage report")["run"]
+    assert "framework-coverage.xml" in sonar_validation
+    assert 'pathlib.Path("coverage.xml")' not in sonar_validation
 
 
 @pytest.mark.unit
@@ -249,6 +254,8 @@ def test_sonarqube_is_optional_but_never_silently_absent():
     assert fetch["env"]["SONAR_SCOPE"] == "${{ steps.scope.outputs.scope }}"
     evaluate = step("evaluate", "Evaluate (REAL scanner output only)")
     assert evaluate["env"]["XPRISK_MAY_SKIP"] == "${{ vars.XPRISK_REQUIRE_SONARQUBE == 'true' && '' || 'sonarqube' }}"
+    assert "XPRISK_EXPECT_SONARQUBE" in evaluate["env"]
+    assert "needs.scan-sonarqube.result" in evaluate["env"]["XPRISK_EXPECT_SONARQUBE"]
 
 
 @pytest.mark.unit
@@ -257,7 +264,7 @@ def test_evaluation_takes_real_scanner_artifacts_only():
     assert download["with"]["pattern"] == "xprisk-scan-*" and download["with"]["merge-multiple"] is False
     script = step("evaluate", "Evaluate (REAL scanner output only)")["run"]
     assert "--data-origin REAL" in script and "FIXTURE" not in script
-    assert "--expect gitleaks,trivy,checkov,sonarqube" in script
+    assert '--expect "$expected_scanners"' in script
     assert '--commit "$GITHUB_SHA"' in script
     assert "--api-url" not in script, "the API is never exposed: the endpoint runs in-process"
     upload = step("evaluate", "Upload the assessment report")

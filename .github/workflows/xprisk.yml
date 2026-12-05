@@ -153,16 +153,16 @@ jobs:
         run: python -m pytest -q -p no:cacheprovider --cov --cov-report=xml:framework-coverage.xml --cov-report=term-missing:skip-covered
       - name: Generate deployable application coverage
         if: ${{ env.XPRISK_SCENARIO == 'app' }}
-        run: python -m pytest tests/test_demo_app.py -q -p no:cacheprovider --cov=demo-app/app --cov-report=xml:coverage.xml --cov-report=term-missing
+        run: python -m pytest tests/test_demo_app.py -q -p no:cacheprovider --cov=demo-app/app --cov-report=xml:framework-coverage.xml --cov-report=term-missing
       - name: Confirm fixture scenarios have no application coverage report
         if: ${{ env.XPRISK_SCENARIO != 'app' }}
-        run: rm -f coverage.xml
+        run: rm -f framework-coverage.xml
       - name: Upload application coverage report
         if: ${{ !cancelled() && env.XPRISK_SCENARIO == 'app' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: xprisk-coverage
-          path: coverage.xml
+          path: framework-coverage.xml
           if-no-files-found: error
           retention-days: 30
       - name: Verify the comparative study reproduces
@@ -326,6 +326,8 @@ jobs:
   scan-sonarqube:
     name: "Scan: SonarQube (when configured)"
     needs: [tests]
+    outputs:
+      configured: ${{ steps.config.outputs.configured }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -355,30 +357,30 @@ jobs:
           import sys
           import xml.etree.ElementTree as ET
 
-          p = pathlib.Path("coverage.xml")
+          p = pathlib.Path("framework-coverage.xml")
           if not p.exists():
-              sys.exit("coverage.xml not found in workspace root after downloading xprisk-coverage artifact")
+              sys.exit("framework-coverage.xml not found in workspace root after downloading xprisk-coverage artifact")
           size = p.stat().st_size
           if size <= 0:
-              sys.exit(f"coverage.xml is empty (0 bytes): {p.resolve()}")
+              sys.exit(f"framework-coverage.xml is empty (0 bytes): {p.resolve()}")
           try:
               tree = ET.parse(p)
           except ET.ParseError as e:
-              sys.exit(f"coverage.xml is not valid XML: {e}")
+              sys.exit(f"framework-coverage.xml is not valid XML: {e}")
           root = tree.getroot()
           if root.tag != "coverage":
-              sys.exit(f"coverage.xml root element is {root.tag!r}, expected 'coverage'")
+              sys.exit(f"framework-coverage.xml root element is {root.tag!r}, expected 'coverage'")
           try:
               line_rate = float(root.attrib.get("line-rate", ""))
           except ValueError:
-              sys.exit("coverage.xml missing or invalid line-rate attribute")
+              sys.exit("framework-coverage.xml missing or invalid line-rate attribute")
           lines_valid = int(root.attrib.get("lines-valid", "0") or "0")
           lines_covered = int(root.attrib.get("lines-covered", "0") or "0")
           if lines_valid <= 0:
-              sys.exit(f"coverage.xml has no valid lines (lines-valid={lines_valid})")
+              sys.exit(f"framework-coverage.xml has no valid lines (lines-valid={lines_valid})")
           if root.find(".//line") is None:
-              sys.exit("coverage.xml contains no <line> elements; no executable coverage data found")
-          print(f"coverage.xml validated: line-rate={line_rate:.4f}, lines-covered={lines_covered}, lines-valid={lines_valid}")
+              sys.exit("framework-coverage.xml contains no <line> elements; no executable coverage data found")
+          print(f"framework-coverage.xml validated: line-rate={line_rate:.4f}, lines-covered={lines_covered}, lines-valid={lines_valid}")
           PY
       - name: Configure SonarQube scenario scope
         id: scope
@@ -391,7 +393,7 @@ jobs:
             app)
               scenario="demo-app/app"
               exclusions="$common_exclusions,demo-app/scenarios/insecure/**"
-              coverage_arg="-Dsonar.python.coverage.reportPaths=coverage.xml"
+              coverage_arg="-Dsonar.python.coverage.reportPaths=framework-coverage.xml"
               ;;
             clean)
               scenario="demo-app/scenarios/clean/code"
@@ -504,11 +506,16 @@ jobs:
         env:
           XPRISK_BRANCH: ${{ github.head_ref || github.ref_name }}
           XPRISK_MAY_SKIP: ${{ vars.XPRISK_REQUIRE_SONARQUBE == 'true' && '' || 'sonarqube' }}
+          XPRISK_EXPECT_SONARQUBE: ${{ (needs.scan-sonarqube.result != 'success' || needs.scan-sonarqube.outputs.configured == 'true' || vars.XPRISK_REQUIRE_SONARQUBE == 'true') && '1' || '' }}
         run: |
           set +e
+          expected_scanners="gitleaks,trivy,checkov"
+          if [ "$XPRISK_EXPECT_SONARQUBE" = "1" ]; then
+            expected_scanners="$expected_scanners,sonarqube"
+          fi
           python -m backend.app.cli evaluate \
             --scan-dir scans \
-            --expect gitleaks,trivy,checkov,sonarqube \
+            --expect "$expected_scanners" \
             --may-skip "$XPRISK_MAY_SKIP" \
             --data-origin REAL \
             --environment "$XPRISK_ENVIRONMENT" \
