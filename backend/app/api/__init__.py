@@ -1,6 +1,6 @@
 """XPRisk HTTP routers.
 
-Seven routers are mounted by :mod:`backend.app.main`. When an API credential
+Nine routers are mounted by :mod:`backend.app.main`. When an API credential
 is configured (``XPRISK_API_TOKEN`` or ``XPRISK_API_TOKENS_FILE``) every one of
 them requires ``Authorization: Bearer <token>``; production refuses to start
 without one (:mod:`backend.app.security`, ``docs/api.md``,
@@ -10,6 +10,7 @@ without one (:mod:`backend.app.security`, ``docs/api.md``,
 Router                  Status      Endpoints
 ======================  ==========  ==========================================
 ``scan``                **done**    ``POST /scan``
+``repository_scan``     **done**    ``POST /scan/repository`` (public GitHub repository by URL)
 ``deployments``         **done**    ``GET /deployments``, ``GET /deployments/{id}``,
                                     ``GET /deployments/{id}/findings``
 ``risk``                **done**    ``GET /risk/{deployment_id}``, ``POST /risk/evaluate``

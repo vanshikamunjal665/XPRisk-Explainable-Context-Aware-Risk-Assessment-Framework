@@ -284,7 +284,7 @@ def test_the_endpoint_count_in_the_docs_is_the_real_one():
     implemented = {p for p in paths if p not in {"/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"}}
 
     assert implemented == {
-        "/health", "/scan", "/deployments", "/deployments/{deployment_id}",
+        "/health", "/scan", "/scan/repository", "/deployments", "/deployments/{deployment_id}",
         "/deployments/{deployment_id}/findings", "/risk/{deployment_id}", "/risk/evaluate",
         "/explanation/{deployment_id}", "/trends", "/findings",
         "/analytics/overview",
@@ -320,10 +320,14 @@ def test_relative_links_in_markdown_resolve():
     """Every relative link in a Markdown file points at a file or directory that exists."""
 
     repo = Path(__file__).resolve().parent.parent
-    skip = {".venv", "node_modules", ".git", ".pytest_cache"}
+    skip = {".venv", "node_modules", ".git", ".pytest_cache", "site-packages"}
+    # Any virtual environment in the checkout (e.g. the gitignored checkov-env/
+    # holding a scanner install) is third-party code, not project documentation.
+    # A venv is recognised by its pyvenv.cfg, whatever it is called.
+    venvs = {cfg.parent for cfg in repo.glob("*/pyvenv.cfg")}
     broken = []
     for doc in sorted(repo.rglob("*.md")):
-        if skip & set(doc.relative_to(repo).parts):
+        if skip & set(doc.relative_to(repo).parts) or any(doc.is_relative_to(v) for v in venvs):
             continue
         text = re.sub(r"```.*?```", "", doc.read_text(encoding="utf-8"), flags=re.S)
         for target in re.findall(r"\]\(([^)\s]+)\)", text):

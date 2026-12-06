@@ -1,0 +1,26 @@
+# Build context for docker/Dockerfile.backend (built from the repository root).
+#
+# Allow-list: everything is excluded, then only what the backend image copies
+# is let back in. This keeps the 2+ GB of local environments (.venv,
+# checkov-env, infrastructure/**/.terraform), databases, reports and any .env
+# file out of the context, so they can never end up in an image layer.
+# (demo-app/ has its own .dockerignore for its own build context.)
+
+*
+
+!__init__.py
+!backend/
+!scanners/
+!normalizer/
+!risk_engine/
+!explainability/
+!fixtures/
+!docker/backend-entrypoint.sh
+
+# Never, even inside an allowed directory.
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*
+**/*.db
+**/*.sqlite*

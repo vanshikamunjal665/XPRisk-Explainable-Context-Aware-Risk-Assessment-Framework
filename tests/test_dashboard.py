@@ -924,6 +924,61 @@ def test_navigation_buttons_switch_view_and_keep_the_selection(monkeypatch, reco
     assert view_param == "explain"
 
 
+@pytest.mark.fixture
+@pytest.mark.integration
+def test_repository_url_mode_posts_to_the_backend_and_shows_a_live_scan(monkeypatch, recorded):
+    result = {**copy.deepcopy(recorded["evaluate"][2]), "source": "scan",
+              "repository": {"full_name": "octocat/demo", "url": "https://github.com/octocat/demo", "ref": "main",
+                             "commit_sha": "0123456789abcdef0123456789abcdef01234567", "file_count": 3}}
+
+    def scan(request):
+        if request.method == "POST" and request.url.path == "/scan/repository":
+            return json_response(201, result)
+        return FakeApi(recorded)(request)
+
+    fake = FakeApi(recorded, fail=scan)
+    at = render(monkeypatch, fake, "assess")
+    at.radio(key="a_mode").set_value("Scan GitHub repository URL").run()
+    assert not [b for b in at.button if b.label == "Run assessment"]
+    # Form widgets commit on submit, so the value is set and submitted in one run.
+    at.text_input(key="a_repo_url").set_value("https://github.com/octocat/demo")
+    [b for b in at.button if b.label == "Start Scan"][0].click().run()
+    assert not at.exception, [e.message for e in at.exception]
+
+    posts = [(path, body) for m, path, _, body in fake.calls if m == "POST"]
+    assert posts == [("/scan/repository", {
+        "repository_url": "https://github.com/octocat/demo", "ref": None,
+        "context": {"environment": at.selectbox(key="a_env").value, "exposure": at.selectbox(key="a_exp").value,
+                    "change_status": at.selectbox(key="a_change").value},
+        "gitleaks": True, "trivy": True, "checkov": True})]
+    text = text_of(at)
+    assert f"Assessment #{result['deployment_id']} stored" in text
+    assert "REAL scanner output" in text and "from a live scanner run" in text
+    assert "octocat/demo" in text and "0123456789ab" in text
+
+
+@pytest.mark.fixture
+@pytest.mark.integration
+def test_repository_url_mode_needs_a_url_and_shows_the_api_reason(monkeypatch, recorded):
+    def refuse(request):
+        if request.method == "POST":
+            return json_response(403, {"detail": "only public repositories can be scanned"})
+        return FakeApi(recorded)(request)
+
+    fake = FakeApi(recorded, fail=refuse)
+    at = render(monkeypatch, fake, "assess")
+    at.radio(key="a_mode").set_value("Scan GitHub repository URL").run()
+    [b for b in at.button if b.label == "Start Scan"][0].click().run()
+    assert any("Enter a GitHub repository URL" in e.value for e in at.error)
+    assert not fake.paths("POST")
+
+    # Form widgets commit on submit, so the value is set and submitted in one run.
+    at.text_input(key="a_repo_url").set_value("https://github.com/octocat/private")
+    [b for b in at.button if b.label == "Start Scan"][0].click().run()
+    assert any("only public repositories can be scanned" in e.value for e in at.error)
+    assert "stored" not in text_of(at)
+
+
 # -- Historical Analytics ------------------------------------------------------------
 
 

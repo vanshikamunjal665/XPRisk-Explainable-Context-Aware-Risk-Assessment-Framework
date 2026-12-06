@@ -99,6 +99,9 @@ class ScanRequest:
     trivy_severities: str | None = None
     checkov_path: str = "."
     checkov_framework: str = "terraform"
+    #: A local directory for Trivy to scan with ``trivy fs`` instead of
+    #: ``trivy_image``. Set only by the repository-scan use case.
+    trivy_path: str | None = None
 
     #: scanner name -> fixture path. Replays recorded output instead of executing
     #: the tool. Keyed by tool so the caller can never substitute a fixture for a
@@ -372,6 +375,23 @@ class ScanService:
     def _fixtures(self) -> FixturePolicy:
         return self._fixture_policy or _default_fixture_policy()
 
+    def with_scanner_service(self, scanner_service: Any) -> "ScanService":
+        """A copy that runs ``scanner_service`` but shares everything else.
+
+        Same storage, risk engine, coverage policy and fixture policy, so an
+        assessment produced through the copy is scored and stored exactly as
+        one produced through this service. Used by the repository scan to apply
+        its own scanner timeouts.
+        """
+
+        return ScanService(
+            storage=self._storage,
+            scanner_service=scanner_service,
+            engine=self._engine,
+            coverage_policy=self._coverage_policy,
+            fixture_policy=self._fixture_policy,
+        )
+
     # -- the use cases --------------------------------------------------------
 
     def assess(self, request: ScanRequest) -> ScanOutcome:
@@ -389,6 +409,9 @@ class ScanService:
         fixtures = {name: str(policy.resolve(name, path)) for name, path in request.fixtures.items()}
 
         # 1. Run the scanners. `collect` already fails soft per tool.
+        #    ``trivy_path`` is passed only when set, so a scanner service that
+        #    predates it keeps working for every existing caller.
+        extra = {"trivy_path": request.trivy_path} if request.trivy_path else {}
         collection = self._scanner_service().collect(
             gitleaks=request.gitleaks,
             trivy=request.trivy,
@@ -402,6 +425,7 @@ class ScanService:
             checkov_path=request.checkov_path,
             checkov_framework=request.checkov_framework,
             fixtures=fixtures,
+            **extra,
         )
         return self._assess_collection(
             collection,

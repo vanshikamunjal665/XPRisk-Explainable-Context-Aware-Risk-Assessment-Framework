@@ -6,8 +6,11 @@ Run the API, then the dashboard:
     python -m uvicorn backend.app.main:app --port 8000
     python -m streamlit run dashboard/app.py
 
-``XPRISK_API_URL`` points the dashboard at another API (default
-``http://127.0.0.1:8000``).
+``XPRISK_API_URL`` (environment or Streamlit secrets) points the dashboard at
+the API. Only local development falls back to ``http://127.0.0.1:8000``; in
+production (Streamlit Community Cloud, or ``XPRISK_DASHBOARD_ENV=production``)
+a missing or local URL stops the dashboard with a configuration error. See
+``dashboard/api_client.py`` and ``docs/deployment.md``.
 
 Architecture: the dashboard is an HTTP client of the XPRisk API and nothing
 else. It never scores, thresholds, explains or touches the database; every

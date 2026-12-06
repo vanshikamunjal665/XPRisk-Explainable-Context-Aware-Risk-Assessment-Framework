@@ -20,6 +20,7 @@ from fastapi import Request
 from backend.app.config import AppSettings, get_app_settings
 from backend.app.services.analytics_service import AnalyticsService
 from backend.app.services.deployment_service import DeploymentService
+from backend.app.services.repository_scan_service import RepositoryScanService
 from backend.app.services.scan_service import FixturePolicy, ScanService
 from backend.app.services.storage_service import StorageService
 
@@ -78,4 +79,20 @@ def get_analytics_service(request: Request) -> AnalyticsService:
     if service is None:
         service = AnalyticsService(get_storage(request))
         state.analytics_service = service
+    return service
+
+
+def get_repository_scan_service(request: Request) -> RepositoryScanService:
+    """The :class:`RepositoryScanService` for ``POST /scan/repository``.
+
+    Kept on ``app.state`` so its concurrency limit is shared by every request.
+    It wraps this application's :class:`ScanService`, so repository scans are
+    scored and stored by the same pipeline as every other assessment.
+    """
+
+    state = request.app.state
+    service = getattr(state, "repository_scan_service", None)
+    if service is None:
+        service = RepositoryScanService(get_scan_service(request), _settings(request))
+        state.repository_scan_service = service
     return service

@@ -12,7 +12,7 @@ import shutil
 import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from scanners.base import (
     DataOrigin,
@@ -93,6 +93,22 @@ def parse_trivy_report(text: str) -> list[TrivyFinding]:
     return findings
 
 
+def parse_trivy_filesystem_report(text: str) -> list[TrivyFinding]:
+    """Parse ``trivy fs`` output.
+
+    Trivy omits ``Results`` entirely when a directory contains nothing it can
+    analyse (no lockfile or manifest). That is a completed scan with no
+    findings, not a malformed report, so a filesystem report object that has
+    Trivy's ``SchemaVersion`` but no ``Results`` yields an empty list. Everything
+    else goes through :func:`parse_trivy_report` unchanged.
+    """
+
+    data = parse_json_object_or_list(text)
+    if isinstance(data, dict) and "SchemaVersion" in data and "Results" not in data:
+        return []
+    return parse_trivy_report(text)
+
+
 class TrivyScanner:
     def __init__(
         self,
@@ -111,6 +127,7 @@ class TrivyScanner:
         argv: list[str],
         target: str,
         image_label: str,
+        parser: Callable[[str], list[TrivyFinding]] = parse_trivy_report,
     ) -> ScannerResult:
         """Run one Trivy invocation and classify the outcome."""
 
@@ -130,7 +147,7 @@ class TrivyScanner:
                 returncode=outcome.returncode,
             )
         try:
-            findings = parse_trivy_report(outcome.stdout)
+            findings = parser(outcome.stdout)
         except ValueError as exc:
             return ScannerResult(
                 "trivy",
@@ -280,6 +297,23 @@ class TrivyScanner:
         finally:
             if not keep_tarball:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def scan_filesystem(self, path: str, severities: str | None = None) -> ScannerResult:
+        """Scan a local directory (e.g. a checked-out repository) for vulnerable dependencies.
+
+        Runs ``trivy fs --scanners vuln``: only the dependency-vulnerability
+        scanner, because secrets are Gitleaks' job and misconfiguration is
+        Checkov's. Trivy reads lockfiles and manifests; it executes nothing from
+        the scanned tree.
+        """
+
+        if not path or not str(path).strip():
+            return ScannerResult("trivy", ScannerStatus.FAILED, DataOrigin.REAL, path, error="scan path is required")
+        argv = [self.executable, "fs", "--scanners", "vuln", "--format", "json", "--quiet"]
+        if severities:
+            argv += ["--severity", severities]
+        argv.append(str(path))
+        return self._finish(argv, str(path), str(path), parser=parse_trivy_filesystem_report)
 
     def scan_fixture(self, fixture_path: str | Path, target: str = "<fixture>") -> ScannerResult:
         text = Path(fixture_path).read_text(encoding="utf-8")

@@ -100,9 +100,13 @@ class ScannerService:
             return self.gitleaks.scan_fixture(fixture, target=str(target or "<fixture>"))
         return self.gitleaks.scan(str(target), mode=mode, config=config)
 
-    def _run_trivy(self, image: str, severities: str | None, fixture: str | Path | None) -> ScannerResult:
+    def _run_trivy(
+        self, image: str, severities: str | None, fixture: str | Path | None, path: str | None = None
+    ) -> ScannerResult:
         if fixture is not None:
-            return self.trivy.scan_fixture(fixture, target=str(image or "<fixture>"))
+            return self.trivy.scan_fixture(fixture, target=str(image or path or "<fixture>"))
+        if path:
+            return self.trivy.scan_filesystem(str(path), severities=severities)
         return self.trivy.scan_image(str(image), severities=severities)
 
     def _run_checkov(self, path: str, framework: str, fixture: str | Path | None) -> ScannerResult:
@@ -132,6 +136,7 @@ class ScannerService:
         checkov_path: str = ".",
         checkov_framework: str = "terraform",
         fixtures: dict[str, str | Path] | None = None,
+        trivy_path: str | None = None,
     ) -> CollectionResult:
         """Run the selected scanners sequentially and collect raw results.
 
@@ -139,6 +144,9 @@ class ScannerService:
         present for a scanner, that scanner replays its labelled fixture
         instead of executing the real tool. ``DataOrigin`` is preserved
         exactly as returned by each adapter.
+
+        ``trivy_path``, when given, makes Trivy scan that local directory
+        (``trivy fs``) instead of the ``trivy_image`` reference.
         """
 
         fixtures = fixtures or {}
@@ -148,7 +156,9 @@ class ScannerService:
                 gitleaks_target, gitleaks_mode, gitleaks_config, fixtures.get("gitleaks")
             )
         if trivy:
-            runners["trivy"] = lambda: self._run_trivy(trivy_image, trivy_severities, fixtures.get("trivy"))
+            runners["trivy"] = lambda: self._run_trivy(
+                trivy_image, trivy_severities, fixtures.get("trivy"), trivy_path
+            )
         if checkov:
             runners["checkov"] = lambda: self._run_checkov(checkov_path, checkov_framework, fixtures.get("checkov"))
         if sonarqube:

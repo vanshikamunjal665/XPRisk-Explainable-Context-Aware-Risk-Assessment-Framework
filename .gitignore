@@ -60,6 +60,7 @@ env/
 ENV/
 env.bak/
 venv.bak/
+checkov-env/
 .python-version
 
 # --- pytest / coverage -----------------------------------------------------

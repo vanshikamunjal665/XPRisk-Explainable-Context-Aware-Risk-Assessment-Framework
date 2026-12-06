@@ -1,0 +1,121 @@
+# ===========================================================================
+# XPRisk backend: FastAPI API + the three real scanners (Render Docker service)
+#
+# Build from the repository root (the build context must be the repo root):
+#
+#   docker build -f docker/Dockerfile.backend -t xprisk-backend .
+#   docker run --rm -p 8000:10000 -e APP_ENV=development xprisk-backend
+#   curl http://127.0.0.1:8000/health
+#
+# What is in the image
+# --------------------
+#   * Python 3.12 (the version CI and .venv use) on Debian bookworm slim.
+#   * The backend's own dependencies only (backend/requirements.txt), installed
+#     into the system interpreter. The dashboard, demo app and test tooling are
+#     not installed.
+#   * Gitleaks 8.30.1 and Trivy 0.75.0: the exact versions and SHA-256
+#     checksums pinned in .github/workflows/xprisk.yml, so production runs the
+#     same scanner builds as CI and the recorded fixtures.
+#   * Checkov 3.3.22 (the CI pin) in its own virtual environment at
+#     /opt/checkov, so its large dependency tree never touches FastAPI's. Only
+#     the `checkov` entry point is linked onto PATH.
+#   * tini as PID 1, so SIGTERM from Render reaches uvicorn and scanner child
+#     processes are reaped.
+#
+# What is deliberately not in the image
+# -------------------------------------
+#   * No secrets: tokens, DATABASE_URL and GitHub credentials come from the
+#     Render environment at run time (.dockerignore also excludes .env files).
+#   * No scanned repository or report: POST /scan/repository downloads into a
+#     per-scan temporary directory under /tmp and deletes it afterwards.
+#   * No git binary: repositories are fetched as tarballs, never cloned, so no
+#     hook, submodule or filter from a scanned repository can run.
+#
+# The process runs as the unprivileged user `xprisk` (uid 10001). Application
+# code is owned by root and read-only to it; only its home (Trivy's vulnerability
+# database cache) and /tmp are writable.
+# ===========================================================================
+
+FROM python:3.12.10-slim-bookworm
+
+ARG GITLEAKS_VERSION=8.30.1
+ARG GITLEAKS_SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+ARG TRIVY_VERSION=0.75.0
+ARG TRIVY_SHA256=c6e65abddb348e25f10549df887045629cf28cc72453cd1c63acb717316b3f3f
+ARG CHECKOV_VERSION=3.3.22
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# --- OS packages: CA certificates (HTTPS to GitHub), curl (build-time downloads
+#     only, removed below) and tini (PID 1). ----------------------------------
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl tini \
+ && rm -rf /var/lib/apt/lists/*
+
+# --- Gitleaks and Trivy: pinned release archives, checksum-verified ----------
+RUN set -eux; \
+    cd /tmp; \
+    curl -fsSL --retry 3 -o gitleaks.tar.gz \
+      "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"; \
+    echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum --check --strict; \
+    tar -xzf gitleaks.tar.gz -C /usr/local/bin gitleaks; \
+    curl -fsSL --retry 3 -o trivy.tar.gz \
+      "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"; \
+    echo "${TRIVY_SHA256}  trivy.tar.gz" | sha256sum --check --strict; \
+    tar -xzf trivy.tar.gz -C /usr/local/bin trivy; \
+    rm -f gitleaks.tar.gz trivy.tar.gz; \
+    chown root:root /usr/local/bin/gitleaks /usr/local/bin/trivy; \
+    chmod 0755 /usr/local/bin/gitleaks /usr/local/bin/trivy
+
+# --- Checkov: isolated virtual environment, entry point linked onto PATH -----
+RUN set -eux; \
+    python -m venv /opt/checkov; \
+    /opt/checkov/bin/pip install "checkov==${CHECKOV_VERSION}"; \
+    ln -s /opt/checkov/bin/checkov /usr/local/bin/checkov; \
+    find /opt/checkov -name '__pycache__' -prune -exec rm -rf {} +
+
+# --- Backend dependencies (layer cached until requirements change) -----------
+WORKDIR /app
+COPY backend/requirements.txt /app/backend/requirements.txt
+RUN pip install -r /app/backend/requirements.txt \
+ && apt-get purge -y --auto-remove curl
+
+# --- Application code: only what the API imports at run time ----------------
+# fixtures/ is required: the GitHub Actions import refuses a report identical to
+# a recorded fixture when it is declared REAL (backend/app/cli.py).
+COPY __init__.py /app/__init__.py
+COPY backend /app/backend
+COPY scanners /app/scanners
+COPY normalizer /app/normalizer
+COPY risk_engine /app/risk_engine
+COPY explainability /app/explainability
+COPY fixtures /app/fixtures
+COPY docker/backend-entrypoint.sh /usr/local/bin/xprisk-backend
+
+RUN chmod 0755 /usr/local/bin/xprisk-backend \
+ && useradd --create-home --uid 10001 --shell /usr/sbin/nologin xprisk
+
+USER xprisk
+
+# Trivy's vulnerability database. Downloaded at build time so the first scan
+# does not stall; Trivy refreshes it on its own when it becomes stale (Render
+# has outbound network). A failed download here is not fatal: Trivy then
+# fetches the database on the first scan instead.
+ENV TRIVY_CACHE_DIR=/home/xprisk/.cache/trivy \
+    TRIVY_NO_PROGRESS=true \
+    PORT=10000
+RUN trivy image --download-db-only --quiet \
+ || echo "WARNING: Trivy DB not pre-downloaded; it will be fetched on the first scan"
+
+# Fail the build if any scanner cannot actually run.
+RUN gitleaks version && trivy --version && checkov --version
+
+EXPOSE 10000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD ["python", "-c", "import os,sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('PORT','10000'), timeout=4).status == 200 else 1)"]
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/xprisk-backend"]

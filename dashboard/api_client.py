@@ -7,12 +7,24 @@ on screen is what the API returned.
 
 Configuration
 -------------
-``XPRISK_API_URL`` sets the base URL; the default is the local development
-server, ``http://127.0.0.1:8000`` (``uvicorn backend.app.main:app --port 8000``).
+``XPRISK_API_URL`` sets the base URL. It is read from the environment first,
+then from Streamlit secrets (``.streamlit/secrets.toml`` locally, the app's
+Secrets on Streamlit Community Cloud).
+
+When it is unset, the local development server ``http://127.0.0.1:8000``
+(``uvicorn backend.app.main:app --port 8000``) is used, but only in local
+development. In production the dashboard refuses to start instead of silently
+talking to localhost. Production means ``XPRISK_DASHBOARD_ENV`` (or ``APP_ENV``)
+is ``production``/``prod``/``staging``, or the app is running on Streamlit
+Community Cloud. A production URL must also be ``https://`` and must not point
+at a loopback, unspecified or link-local address. See ``docs/deployment.md``.
 ``XPRISK_API_TIMEOUT`` sets the per-request timeout in seconds (default 15).
+``XPRISK_REPO_SCAN_TIMEOUT`` sets the timeout for ``POST /scan/repository`` only
+(default 1200), because that request downloads and scans a whole repository.
 ``XPRISK_API_TOKEN``, when set, is sent as ``Authorization: Bearer <token>``; an
 API started with a token answers 401 to every other request except ``/health``.
-The token is read from the environment only and is never shown on screen.
+The token is read from the environment or Streamlit secrets and is never shown
+on screen.
 
 Errors
 ------
@@ -26,7 +38,9 @@ Every failure is raised as :class:`ApiError`, so a view needs one ``except``:
 
 from __future__ import annotations
 
+import ipaddress
 import os
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -34,9 +48,16 @@ import httpx
 
 DEFAULT_API_URL = "http://127.0.0.1:8000"
 API_URL_ENV = "XPRISK_API_URL"
+#: Which environment the dashboard runs in; APP_ENV is accepted as a fallback.
+DASHBOARD_ENV_VARS = ("XPRISK_DASHBOARD_ENV", "APP_ENV")
+PRODUCTION_ENVIRONMENTS = frozenset({"production", "prod", "staging"})
+#: Streamlit Community Cloud checks the repository out under this directory.
+STREAMLIT_CLOUD_ROOT = "/mount/src"
 API_TIMEOUT_ENV = "XPRISK_API_TIMEOUT"
 API_TOKEN_ENV = "XPRISK_API_TOKEN"
 DEFAULT_TIMEOUT = 15.0
+REPO_SCAN_TIMEOUT_ENV = "XPRISK_REPO_SCAN_TIMEOUT"
+DEFAULT_REPO_SCAN_TIMEOUT = 1200.0
 
 
 class ApiError(Exception):
@@ -56,12 +77,95 @@ class ApiUnavailable(ApiError):
     """No HTTP response at all: connection refused, DNS failure, timeout."""
 
 
+class DashboardConfigError(ValueError):
+    """The dashboard's API configuration is missing or unsafe for this environment."""
+
+
+def _setting(name: str) -> str:
+    """An environment variable, else a top-level Streamlit secret, else ``""``.
+
+    Secrets are read only when a secrets file exists, so a missing file never
+    raises or shows Streamlit's "no secrets" error.
+    """
+
+    value = os.environ.get(name)
+    if value and value.strip():
+        return value.strip()
+    try:
+        import streamlit as st
+
+        if st.secrets.load_if_toml_exists():
+            secret = st.secrets.get(name)
+            if isinstance(secret, str) and secret.strip():
+                return secret.strip()
+    except Exception:  # noqa: BLE001 - a malformed or unreadable secrets file is "not set"
+        return ""
+    return ""
+
+
+def on_streamlit_cloud() -> bool:
+    cwd = Path.cwd().as_posix()
+    return cwd == STREAMLIT_CLOUD_ROOT or cwd.startswith(STREAMLIT_CLOUD_ROOT + "/")
+
+
+def dashboard_environment() -> str:
+    for name in DASHBOARD_ENV_VARS:
+        value = _setting(name)
+        if value:
+            return value.lower()
+    return "development"
+
+
+def is_production() -> bool:
+    return on_streamlit_cloud() or dashboard_environment() in PRODUCTION_ENVIRONMENTS
+
+
+def _is_local_host(host: str) -> bool:
+    host = host.strip("[]").rstrip(".").lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_loopback or ip.is_unspecified or ip.is_link_local
+
+
 def configured_api_url() -> str:
-    return (os.environ.get(API_URL_ENV) or DEFAULT_API_URL).strip().rstrip("/")
+    """The API base URL for this environment. Raises :class:`DashboardConfigError`.
+
+    Local development may fall back to ``DEFAULT_API_URL``; production never does.
+    """
+
+    raw = _setting(API_URL_ENV)
+    production = is_production()
+    if not raw:
+        if production:
+            raise DashboardConfigError(
+                f"{API_URL_ENV} is not set. In production the dashboard does not fall back to "
+                f"{DEFAULT_API_URL}; set {API_URL_ENV} to the backend's https:// URL in the app's "
+                "Streamlit secrets (see docs/deployment.md)."
+            )
+        return DEFAULT_API_URL
+    url = raw.rstrip("/")
+    try:
+        validate_base_url(url)
+    except ValueError as exc:
+        raise DashboardConfigError(str(exc)) from None
+    if production:
+        parsed = urlparse(url)
+        if parsed.scheme != "https":
+            raise DashboardConfigError(f"{API_URL_ENV} must be an https:// URL in production, got {url!r}")
+        if _is_local_host(parsed.hostname or ""):
+            raise DashboardConfigError(
+                f"{API_URL_ENV} points at a local address ({parsed.hostname}); in production it must be "
+                "the deployed backend's public https:// URL"
+            )
+    return url
 
 
 def configured_timeout() -> float:
-    raw = os.environ.get(API_TIMEOUT_ENV)
+    raw = _setting(API_TIMEOUT_ENV)
     try:
         value = float(raw) if raw else DEFAULT_TIMEOUT
     except ValueError:
@@ -69,9 +173,18 @@ def configured_timeout() -> float:
     return value if value > 0 else DEFAULT_TIMEOUT
 
 
+def configured_repo_scan_timeout() -> float:
+    raw = _setting(REPO_SCAN_TIMEOUT_ENV)
+    try:
+        value = float(raw) if raw else DEFAULT_REPO_SCAN_TIMEOUT
+    except ValueError:
+        return DEFAULT_REPO_SCAN_TIMEOUT
+    return value if value > 0 else DEFAULT_REPO_SCAN_TIMEOUT
+
+
 def request_headers() -> dict[str, str]:
     headers = {"Accept": "application/json", "User-Agent": "xprisk-dashboard"}
-    token = (os.environ.get(API_TOKEN_ENV) or "").strip()
+    token = _setting(API_TOKEN_ENV)
     if token:
         headers["Authorization"] = f"Bearer {token}"
     return headers
@@ -133,9 +246,12 @@ class XPRiskClient:
 
     # -- transport ---------------------------------------------------------------
 
-    def _request(self, method: str, path: str, *, params: dict | None = None, json: Any = None) -> Any:
+    def _request(
+        self, method: str, path: str, *, params: dict | None = None, json: Any = None, timeout: float | None = None
+    ) -> Any:
+        extra = {"timeout": timeout} if timeout is not None else {}
         try:
-            response = self._http.request(method, path, params=_clean(params or {}), json=json)
+            response = self._http.request(method, path, params=_clean(params or {}), json=json, **extra)
         except httpx.TimeoutException as exc:
             raise ApiUnavailable(f"the XPRisk API at {self.base_url} did not answer in time") from exc
         except httpx.HTTPError as exc:  # connect errors, protocol errors, bad URLs
@@ -278,6 +394,14 @@ class XPRiskClient:
         """Read a completed result without dispatching or polling GitHub."""
 
         return self._get(f"/github-assessments/{int(job_id)}/result")
+
+    def scan_repository(self, body: dict) -> dict:
+        """``POST /scan/repository``: download a public GitHub repository and assess it.
+
+        Synchronous and potentially long, so it uses its own timeout.
+        """
+
+        return self._request("POST", "/scan/repository", json=body, timeout=configured_repo_scan_timeout())
 
     def close(self) -> None:
         self._http.close()

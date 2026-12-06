@@ -21,6 +21,7 @@ anywhere but a developer machine.
 |---|---|---|
 | `GET /health` | done | Liveness plus a database reachability probe |
 | `POST /scan` | done | Run → normalize → score → explain → persist, returns `deployment_id` |
+| `POST /scan/repository` | done | Download a public GitHub repository by URL and assess it with the real scanners |
 | `POST /risk/evaluate` | done | Score and persist scanner reports the caller supplies; no scan is run |
 | `GET /deployments` | done | Stored assessments, paginated, filtered by environment, decision, branch, source, date |
 | `GET /deployments/{id}` | done | One stored assessment, complete |
@@ -178,6 +179,88 @@ Measured, from the request above:
 findings score **36.915** in `development/internal`. The dashboard displays that as
 `36.9`, because the headline rounds to one decimal while this field does not.
 See [`risk-model.md`](risk-model.md) §4.
+
+---
+
+## `POST /scan/repository`
+
+Assess a **public** GitHub repository by URL. The backend downloads it and runs
+the real scanners. This is another way to produce scanner output, not another
+pipeline: once the repository is on disk, the assessment is exactly
+`ScanService.assess`, with the same normalizer, risk engine, coverage policy,
+explanation and storage as `POST /scan`. It is stored with `assessment_source`
+`scan`. Implemented in `backend/app/services/repository_scan_service.py`.
+
+```json
+{
+  "repository_url": "https://github.com/owner/repo",
+  "ref": null,
+  "context": {"environment": "production", "exposure": "internet-facing", "change_status": "new"},
+  "gitleaks": true, "trivy": true, "checkov": true
+}
+```
+
+`ref` is a branch, tag or commit. When it is omitted, the default branch is
+used. The response is the `POST /scan` response plus a `repository` object
+(`full_name`, `url`, `ref`, `commit_sha`, `default_branch`, `size_kb`,
+`file_count`, `extracted_bytes`, `skipped_entries`, `removed_scanner_configs`). The assessment records
+`project` as `owner/repo`, `branch` as the ref, and `commit_id` as the resolved
+commit SHA.
+
+How it runs:
+
+1. **URL validation.** Only `https://github.com/<owner>/<repo>` is accepted,
+   optionally with `.git` or a trailing `/`. The URL may not contain
+   credentials, a port, a query, a fragment or an extra path, and the owner,
+   repository and ref names may use only the characters GitHub allows. Anything
+   else gets a `422`.
+2. **GitHub metadata.** The GitHub API must report the repository as public
+   (`403` otherwise, `404` when it is missing). Its size must be within
+   `XPRISK_REPO_SCAN_MAX_REPO_MB` (default 100), or the request gets a `413`.
+   The ref is resolved to a commit SHA.
+3. **Download.** That commit's `.tar.gz` is downloaded from
+   `codeload.github.com` into a new temporary directory. The byte cap is
+   enforced while streaming, and redirects are not followed. **No `git`
+   process runs**, so hooks, submodules, filters and LFS commands in the
+   repository cannot execute.
+4. **Extraction.** Only regular files and directories are extracted, using
+   Python's `data` filter. Symbolic links, hard links, special files and names
+   the filesystem cannot hold are skipped and counted. The file count is
+   capped at `XPRISK_REPO_SCAN_MAX_FILES` (default 20000) and the extracted
+   size at 3 × the repository limit.
+5. **Scanning.** Before any scanner runs, scanner configuration that the
+   repository ships for itself is deleted from the temporary copy and listed in
+   `removed_scanner_configs`. That covers `.gitleaks.toml`, `.gitleaksignore`,
+   `.checkov.yaml` and `.checkov.yml`. Gitleaks and Checkov read those files
+   from the directory they scan, so leaving them would let a repository
+   allow-list its own secrets or skip checks. Inline `#checkov:skip=` comments
+   are still honoured by Checkov; the checks they skip are not reported. The
+   scanners run as `gitleaks dir`, `trivy fs --scanners vuln`
+   and `checkov -d` with `XPRISK_REPO_SCAN_CHECKOV_FRAMEWORKS`. Each scanner
+   is limited to `XPRISK_REPO_SCAN_SCANNER_TIMEOUT` seconds (default 300).
+   None of the three executes code from the scanned tree. File paths in
+   findings are rewritten relative to the repository root.
+6. **Cleanup.** The temporary directory is always deleted.
+
+The temporary directory is created under `XPRISK_REPO_SCAN_WORK_DIR` when that
+is set, and under the system temporary directory otherwise. On Windows, when the
+system temporary directory is on a different drive from the working directory,
+the gitignored `reports/repo-scans/` is used instead. Checkov 3.x calls
+`os.path.relpath` on every scanned file and fails across drives
+(`path is on mount 'C:', start on mount 'D:'`).
+
+The default `XPRISK_REPO_SCAN_MAX_CONCURRENT` of 1 allows one repository scan
+at a time. A second concurrent request gets a `429`.
+
+GitHub failures are reported as follows: unreachable or an error response is
+`502`, a timeout is `504`, and an exhausted API rate limit is `503`. When
+`GITHUB_ACTIONS_TOKEN` is set, it is sent to the API host to raise the rate
+limit. It is never sent to `codeload`.
+
+Provenance follows the existing rules. No fixture is ever used. A scanner's
+output is labelled `REAL` only when its tool actually ran and completed. A
+missing, failing or timed-out scanner is reported in `statuses` and `errors`
+with a `201` and counts against coverage, exactly as with `POST /scan`.
 
 ---
 

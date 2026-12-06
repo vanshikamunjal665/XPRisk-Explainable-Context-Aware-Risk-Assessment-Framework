@@ -74,6 +74,28 @@ def parse_checkov_report(text: str) -> list[CheckovFinding]:
     return findings
 
 
+def _is_empty_run_summary(text: str) -> bool:
+    """True for the summary Checkov prints when no resource was scanned.
+
+    With no file of the selected frameworks present, ``checkov -o json`` prints
+    only ``{"passed": 0, "failed": 0, ..., "resource_count": 0}`` and no
+    ``results`` object (verified with Checkov 3.4.14). Used by the live
+    :meth:`CheckovScanner.scan` only; :func:`parse_checkov_report`, which also
+    parses submitted reports, is unchanged.
+    """
+
+    try:
+        data = parse_json_object_or_list(text)
+    except ValueError:
+        return False
+    return (
+        isinstance(data, dict)
+        and "results" not in data
+        and data.get("resource_count") == 0
+        and data.get("failed") == 0
+    )
+
+
 class CheckovScanner:
     def __init__(self, executable: str | None = None, timeout: float = 600.0) -> None:
         self.executable = executable or os.environ.get("CHECKOV_EXECUTABLE", "checkov")
@@ -91,6 +113,10 @@ class CheckovScanner:
         # Checkov: 0 = no failed checks, 1 = failed checks found (successful run).
         if outcome.returncode not in (0, 1):
             return ScannerResult("checkov", ScannerStatus.FAILED, DataOrigin.REAL, str(path), error=(outcome.stderr or "checkov failed")[:500], returncode=outcome.returncode)
+        if _is_empty_run_summary(outcome.stdout):
+            # Checkov found no file of the selected frameworks: a completed run
+            # with nothing to check, not a malformed report.
+            return ScannerResult("checkov", ScannerStatus.NO_FINDINGS, DataOrigin.REAL, str(path), returncode=outcome.returncode)
         try:
             findings = parse_checkov_report(outcome.stdout)
         except ValueError as exc:
