@@ -97,6 +97,8 @@ KNOWN_SCHEMAS["0005"] = {
 # 0006 adds a job table; the legacy-adoption check concerns only the original
 # XPRisk tables, so its column contract remains unchanged.
 KNOWN_SCHEMAS["0006"] = dict(KNOWN_SCHEMAS["0005"])
+# 0007 adds repository_scan/scan_ref/requested_scanners to github_assessment_jobs only (tracked separately).
+KNOWN_SCHEMAS["0007"] = dict(KNOWN_SCHEMAS["0006"])
 
 
 class SchemaMismatchError(RuntimeError):

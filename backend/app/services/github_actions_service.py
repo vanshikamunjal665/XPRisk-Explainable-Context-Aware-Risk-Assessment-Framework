@@ -181,11 +181,54 @@ class GitHubActionsService:
             "deployment_id": job.deployment_id,
             "error": job.error,
             "result": job.result,
+            "repository_scan": bool(job.repository_scan),
+            "scan_ref": job.scan_ref,
+            "requested_scanners": list(job.requested_scanners or []),
         }
 
     def _get(self, job_id: int) -> GitHubAssessmentJob | None:
         with session_scope(self.scan_service.storage.session_factory) as session:
             return session.get(GitHubAssessmentJob, job_id)
+
+    def status(self, job_id: int) -> dict[str, Any]:
+        """Poll GitHub for latest run status and import artifacts when complete."""
+        job = self._get(job_id)
+        if job is None:
+            raise GitHubActionsError("assessment job was not found")
+        if job.status in FINAL_STATUSES:
+            return self._job_dict(job)
+        client = self._client_or_create()
+        try:
+            if not job.github_run_id:
+                run = self._find_run(job, client)
+                if run is None:
+                    return self._job_dict(self._get(job_id) or job)
+                self._validate_run(job, run)
+                self._update_run(job_id, run)
+                # Fetch full run details
+                run_id = str(run.get("id"))
+                run = client.get_run(run_id)
+            else:
+                run = client.get_run(str(job.github_run_id))
+            run_status = str(run.get("status") or "").upper()
+            conclusion = str(run.get("conclusion") or "").upper()
+            if run_status == "COMPLETED":
+                if conclusion == "SUCCESS":
+                    return self._import_completed(job_id, client)
+                self._fail(job_id, f"GitHub Actions run concluded with {conclusion or 'unknown status'}")
+                return self._job_dict(self._get(job_id) or job)
+            if run_status == "QUEUED":
+                self._set_status(job_id, "QUEUED")
+            else:
+                self._set_status(job_id, "IN_PROGRESS")
+            return self._job_dict(self._get(job_id) or job)
+        except GitHubActionsError:
+            raise
+        except Exception as exc:
+            raise GitHubActionsError(self._safe_error(exc)) from exc
+        finally:
+            if isinstance(client, GitHubActionsClient):
+                client.close()
 
     def start(
         self,
@@ -251,6 +294,95 @@ class GitHubActionsService:
         assert job is not None
         return self._job_dict(job)
 
+
+    def start_repository(
+        self,
+        *,
+        ref: str | None,
+        scanners: tuple[str, ...],
+        environment: str,
+        exposure: str,
+        change_status: str,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Dispatch a scan of only the configured repository.
+
+        The workflow checks out the requested ref and runs the selected tools.
+        The backend never downloads or executes repository contents.
+        """
+
+        repository = self._repository()
+        selected = tuple(dict.fromkeys(scanners))
+        unknown = sorted(set(selected) - set(SCANNERS))
+        if unknown:
+            raise GitHubActionsError(f"unknown scanner(s): {', '.join(unknown)}")
+        if not selected:
+            raise GitHubActionsError("select at least one scanner")
+        scan_ref = (ref or self.settings.github_ref or "main").strip()
+        from backend.app.services.repository_scan_service import validate_ref
+        scan_ref = validate_ref(scan_ref) or self.settings.github_ref
+        request_id = request_id or uuid.uuid4().hex
+        now = datetime.now(timezone.utc)
+        dispatch_ref = scan_ref
+        with session_scope(self.scan_service.storage.session_factory) as session:
+            existing = session.scalar(
+                select(GitHubAssessmentJob).where(
+                    GitHubAssessmentJob.request_id == request_id
+                )
+            )
+            if existing is not None:
+                return self._job_dict(existing)
+            active = session.scalar(
+                select(func.count(GitHubAssessmentJob.id)).where(
+                    GitHubAssessmentJob.status.in_(ACTIVE_STATUSES)
+                )
+            )
+            if active >= self.settings.github_max_active_assessments:
+                raise GitHubActionsError("too many GitHub assessments are already running")
+            job = GitHubAssessmentJob(
+                request_id=request_id,
+                repository=repository,
+                workflow=self.settings.github_workflow,
+                ref=dispatch_ref,
+                scenario="repository",
+                repository_scan=True,
+                scan_ref=scan_ref,
+                requested_scanners=list(selected),
+                environment=environment,
+                exposure=exposure,
+                change_status=change_status,
+                branch=scan_ref,
+                status="QUEUED",
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(job)
+            session.flush()
+            job_id = job.id
+        client = self._client_or_create()
+        try:
+            client.dispatch(
+                ref=dispatch_ref,
+                inputs={
+                    "scenario": "app",
+                    "environment": environment,
+                    "exposure": exposure,
+                    "change_status": change_status,
+                    "request_id": request_id,
+                    "repository_scan": "true",
+                    "scanners": ",".join(selected),
+                },
+            )
+        except Exception as exc:
+            self._fail(job_id, self._safe_error(exc))
+            raise GitHubActionsError(self._safe_error(exc)) from exc
+        finally:
+            if isinstance(client, GitHubActionsClient):
+                client.close()
+        job = self._get(job_id)
+        assert job is not None
+        return self._job_dict(job)
+
     @staticmethod
     def _safe_error(exc: Exception) -> str:
         if isinstance(exc, GitHubActionsError):
@@ -266,7 +398,11 @@ class GitHubActionsService:
             title = str(run.get("display_title") or run.get("name") or "")
             if job.request_id not in title:
                 continue
-            if self._branch_for_ref(job.ref) != str(run.get("head_branch") or ""):
+            expected_branch = self._branch_for_ref(job.ref)
+            actual_branch = str(run.get("head_branch") or "")
+            if not job.repository_scan and expected_branch != actual_branch:
+                continue
+            if job.repository_scan and actual_branch and expected_branch != actual_branch:
                 continue
             repository = (run.get("repository") or {}).get("full_name")
             if repository and repository != job.repository:
@@ -274,47 +410,16 @@ class GitHubActionsService:
             return run
         return None
 
-    def status(self, job_id: int) -> dict[str, Any]:
-        job = self._get(job_id)
-        if job is None:
-            raise GitHubActionsError("assessment job was not found")
-        if job.status in FINAL_STATUSES:
-            return self._job_dict(job)
-
-        client = self._client_or_create()
-        try:
-            if not job.github_run_id:
-                run = self._find_run(job, client)
-                if run is None:
-                    return self._job_dict(job)
-                self._update_run(job.id, run)
-                job = self._get(job.id)
-                assert job is not None
-            run = client.get_run(str(job.github_run_id))
-            self._validate_run(job, run)
-            workflow_status = str(run.get("status") or "").lower()
-            conclusion = str(run.get("conclusion") or "").lower()
-            if workflow_status != "completed":
-                self._set_status(job.id, "IN_PROGRESS" if workflow_status == "in_progress" else "QUEUED")
-                return self._job_dict(self._get(job.id) or job)
-            if conclusion != "success":
-                self._fail(job.id, f"GitHub workflow concluded {conclusion or 'unsuccessfully'}")
-                return self._job_dict(self._get(job.id) or job)
-            return self._import_completed(job.id, client)
-        except GitHubActionsError as exc:
-            self._set_error(job.id, str(exc))
-            return self._job_dict(self._get(job.id) or job)
-        finally:
-            if isinstance(client, GitHubActionsClient):
-                client.close()
-
     def _validate_run(self, job: GitHubAssessmentJob, run: dict[str, Any]) -> None:
         repository = (run.get("repository") or {}).get("full_name")
         if repository and repository != job.repository:
             raise GitHubActionsError("workflow run repository did not match the configured repository")
-        if str(run.get("path") or "").split("/")[-1] != job.workflow:
+        path = str(run.get("path") or "")
+        if path and path.split("/")[-1] != job.workflow:
             raise GitHubActionsError("workflow run did not match the configured workflow")
-        if self._branch_for_ref(job.ref) != str(run.get("head_branch") or ""):
+        expected_branch = self._branch_for_ref(job.ref)
+        actual_branch = str(run.get("head_branch") or "")
+        if not job.repository_scan and expected_branch != actual_branch:
             raise GitHubActionsError("workflow run branch did not match the requested ref")
         sha = str(run.get("head_sha") or "")
         if not sha:
@@ -379,7 +484,14 @@ class GitHubActionsService:
             }
             with tempfile.TemporaryDirectory(prefix="xprisk-gh-") as temp:
                 root = Path(temp)
-                for scanner in SCANNERS:
+                requested = tuple(claimed.requested_scanners or SCANNERS)
+                may_skip = [scanner for scanner in SCANNERS if scanner not in requested]
+                # SonarQube may be selected but intentionally not configured;
+                # the existing workflow records NOT_CONFIGURED for that case.
+                if "sonarqube" in requested:
+                    may_skip.append("sonarqube")
+                # Download and validate artifacts for requested scanners.
+                for scanner in requested:
                     artifact = artifacts.get(f"xprisk-scan-{scanner}")
                     if not artifact or not artifact.get("archive_download_url"):
                         raise GitHubActionsError(f"{scanner}: required workflow artifact is missing")
@@ -390,23 +502,49 @@ class GitHubActionsService:
                         scanner_dir,
                     )
                     self._validate_manifest(scanner_dir, scanner, claimed)
+                # If workflow produced additional scanner artifacts (e.g., always runs all),
+                # validate and include them.
+                for scanner in SCANNERS:
+                    if scanner in requested:
+                        continue
+                    artifact = artifacts.get(f"xprisk-scan-{scanner}")
+                    if artifact and artifact.get("archive_download_url"):
+                        scanner_dir = root / f"xprisk-scan-{scanner}"
+                        scanner_dir.mkdir()
+                        self._extract_zip(
+                            client.download_artifact(str(artifact["archive_download_url"])),
+                            scanner_dir,
+                        )
+                        self._validate_manifest(scanner_dir, scanner, claimed)
+                        requested = requested + (scanner,)
+                        if scanner not in may_skip:
+                            may_skip.append(scanner)
 
                 inputs = inputs_from_scan_dir(
                     root,
-                    expect=SCANNERS,
-                    may_skip=["sonarqube"],
+                    expect=requested,
+                    may_skip=may_skip,
                     commit=claimed.head_sha,
                 )
                 reports: list[ScannerReport] = []
                 failures: list[ScannerFailure] = []
                 statuses: dict[str, str] = {}
-                for scanner, item in inputs.scanners.items():
+                for scanner in requested:
+                    item = inputs.scanners.get(scanner)
+                    if item is None:
+                        if scanner in inputs.not_configured:
+                            statuses[scanner] = "FAILED"
+                            failures.append(ScannerFailure(scanner, "FAILED", "scanner was not configured in GitHub Actions"))
+                            continue
+                        raise GitHubActionsError(f"{scanner}: workflow artifact was not imported")
                     statuses[scanner] = item.status
                     if item.report is not None:
                         reports.append(ScannerReport(scanner, "REAL", item.report, item.target))
                     else:
                         failures.append(ScannerFailure(scanner, item.status, item.error))
                 for scanner in inputs.not_configured:
+                    if scanner not in requested:
+                        continue
                     statuses[scanner] = "FAILED"
                     failures.append(ScannerFailure(scanner, "FAILED", "scanner was not configured in GitHub Actions"))
                 if not reports and not failures:
@@ -445,7 +583,6 @@ class GitHubActionsService:
             self._fail(job_id, self._safe_error(exc))
             job = self._get(job_id)
             return self._job_dict(job) if job else {}
-
     @staticmethod
     def _validate_manifest(directory: Path, scanner: str, job: GitHubAssessmentJob) -> None:
         path = directory / "status.json"

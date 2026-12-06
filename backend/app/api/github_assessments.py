@@ -18,13 +18,16 @@ from backend.app.services.scan_service import ScanService
 router = APIRouter(prefix="/github-assessments", tags=["github-assessments"])
 
 
-def _service(request: Request, scan_service: ScanService) -> GitHubActionsService:
-    from backend.app.config import get_app_settings
-
-    return GitHubActionsService(
-        getattr(request.app.state, "settings", None) or get_app_settings(),
-        scan_service,
-    )
+def get_github_actions_service(
+    request: Request,
+    scan_service: ScanService = Depends(get_scan_service),
+) -> GitHubActionsService:
+    """Provide a GitHubActionsService; tests can override this dependency."""
+    settings = getattr(request.app.state, "settings", None)
+    if settings is None:
+        from backend.app.config import get_app_settings
+        settings = get_app_settings()
+    return getattr(request.app.state, "github_actions_service", None) or GitHubActionsService(settings, scan_service)
 
 
 @router.post(
@@ -36,10 +39,10 @@ def _service(request: Request, scan_service: ScanService) -> GitHubActionsServic
 def dispatch_assessment(
     payload: GitHubAssessmentRequest,
     request: Request,
-    scan_service: ScanService = Depends(get_scan_service),
+    gh_service: GitHubActionsService = Depends(get_github_actions_service),
 ) -> GitHubAssessmentResponse:
     try:
-        job = _service(request, scan_service).start(**payload.model_dump())
+        job = gh_service.start(**payload.model_dump())
     except GitHubActionsError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return GitHubAssessmentResponse(**job)
@@ -53,10 +56,10 @@ def dispatch_assessment(
 def assessment_status(
     job_id: int,
     request: Request,
-    scan_service: ScanService = Depends(get_scan_service),
+    gh_service: GitHubActionsService = Depends(get_github_actions_service),
 ) -> GitHubAssessmentResponse:
     try:
-        job = _service(request, scan_service).status(job_id)
+        job = gh_service.status(job_id)
     except GitHubActionsError as exc:
         if "not found" in str(exc):
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -72,10 +75,10 @@ def assessment_status(
 def assessment_result(
     job_id: int,
     request: Request,
-    scan_service: ScanService = Depends(get_scan_service),
+    gh_service: GitHubActionsService = Depends(get_github_actions_service),
 ) -> GitHubAssessmentResponse:
     """Return the durable result without initiating another GitHub poll."""
-    service = _service(request, scan_service)
+    service = gh_service
     job = service._get(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="assessment job was not found")

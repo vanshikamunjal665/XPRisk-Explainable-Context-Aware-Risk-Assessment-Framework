@@ -22,6 +22,7 @@ class GitHubAssessmentRequest(BaseModel):
     change_status: ChangeStatus = "new"
     branch: str = Field("", max_length=255)
     commit_id: str | None = Field(None, max_length=255)
+    request_id: str | None = Field(None, min_length=16, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
 
 
 class GitHubAssessmentResponse(BaseModel):
@@ -33,6 +34,9 @@ class GitHubAssessmentResponse(BaseModel):
     ref: str
     branch: str = ""
     scenario: str
+    repository_scan: bool = False
+    scan_ref: str | None = None
+    requested_scanners: list[str] = Field(default_factory=list)
     environment: str
     exposure: str = ""
     change_status: str = ""
