@@ -57,6 +57,7 @@ from backend.app.api.analytics import router as analytics_router
 from backend.app.api.findings import router as findings_router
 from backend.app.api.github_assessments import router as github_assessments_router
 from backend.app.api.risk import router as risk_router
+from backend.app.api.repository_scan import router as repository_scan_router
 from backend.app.api.scan import router as scan_router
 from backend.app.api.trends import router as trends_router
 from backend.app.config import AppSettings, get_app_settings
@@ -83,6 +84,7 @@ PROTECTED_ROUTERS = (
     scan_router, risk_router, deployments_router, findings_router, explanations_router, trends_router,
     analytics_router,
     github_assessments_router,
+    repository_scan_router,
 )
 
 

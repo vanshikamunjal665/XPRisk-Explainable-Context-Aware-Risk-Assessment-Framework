@@ -38,6 +38,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCUMENTED_ROUTES = frozenset({
     "/health",
     "/scan",
+    "/scan/repository",
     "/deployments",
     "/deployments/{deployment_id}",
     "/deployments/{deployment_id}/findings",

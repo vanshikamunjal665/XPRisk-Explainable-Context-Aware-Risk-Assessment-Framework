@@ -47,6 +47,7 @@ PROTECTED_REQUESTS = [
     ("GET", "/analytics/scanners"),
     ("GET", "/analytics/assessments/1/comparison"),
     ("POST", "/scan"),
+    ("POST", "/scan/repository"),
     ("POST", "/risk/evaluate"),
     ("POST", "/github-assessments"),
     ("GET", "/github-assessments/1"),

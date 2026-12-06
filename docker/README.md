@@ -1,16 +1,16 @@
 # Docker assets for XPRisk
 
-Dockerfiles and helper scripts for containerising the framework itself live
-here. Phase 21 of the project plan ("Dockerize XPRisk") is **not** part of the
-current 40–50% scope, so this directory is intentionally empty apart from this
-placeholder.
+| File | Status | Purpose |
+|---|---|---|
+| `Dockerfile.backend` | **done** | Production image for the FastAPI backend, with Gitleaks 8.30.1, Trivy 0.75.0 and Checkov 3.3.22 (the CI pins, checksum-verified) so `POST /scan/repository` runs real scanners. Built from the repository root; see [`docs/deployment.md`](../docs/deployment.md). |
+| `backend-entrypoint.sh` | **done** | Runs the idempotent migrations, then `exec`s uvicorn on `$PORT` (tini is PID 1). |
+| `Dockerfile.dashboard` | planned | The dashboard is deployed on Streamlit Community Cloud instead. |
 
-| Planned file | Purpose |
-|---|---|
-| `Dockerfile.backend` | Production image for the FastAPI backend |
-| `Dockerfile.dashboard` | Production image for the Streamlit dashboard |
-| `Dockerfile.scanners` | Image bundling Trivy, Checkov and Gitleaks so a scan needs no host install |
-| `scanner-entrypoint.sh` | Thin wrapper used when scanners run as containers |
+```sh
+docker build -f docker/Dockerfile.backend -t xprisk-backend .
+docker run --rm -p 8000:10000 -e APP_ENV=development -e DATABASE_URL=sqlite:////tmp/xprisk.db xprisk-backend
+docker run --rm --entrypoint sh xprisk-backend -c "gitleaks version && trivy --version && checkov --version"
+```
 
 ## What is already containerised in the current scope
 

@@ -41,17 +41,19 @@ BACKEND_APP = REPO_ROOT / "backend" / "app"
 #: ``backend/app/services/__init__.py`` as "planned".
 EXPECTED_SERVICES = {
     "scan_service", "storage_service", "deployment_service", "history_service", "analytics_service",
-    "github_actions_service",
+    "github_actions_service", "repository_scan_service",
 }
 
 #: Routers that exist (Sprint 4 built the Phase 13 read and evaluate API).
 EXPECTED_ROUTERS = {
     "scan", "deployments", "findings", "risk", "explanations", "trends", "analytics", "github_assessments",
+    "repository_scan",
 }
 
 #: Schema modules that exist.
 EXPECTED_SCHEMAS = {
     "scan", "common", "deployments", "risk", "explanations", "trends", "analytics", "github_assessments",
+    "repository_scan",
 }
 
 

@@ -115,6 +115,26 @@ class AppSettings(BaseSettings):
     github_ref: str = Field(default="main", alias="GITHUB_REF")
     github_api_url: str = Field(default="https://api.github.com", alias="GITHUB_API_URL")
     github_max_active_assessments: int = Field(default=4, ge=1, le=100)
+    #: POST /scan/repository limits (backend/app/services/repository_scan_service.py).
+    #: XPRISK_REPO_SCAN_MAX_REPO_MB: largest repository GitHub may report, and the
+    #: cap on the downloaded archive and on its extracted contents (x3).
+    xprisk_repo_scan_max_repo_mb: int = Field(default=100, ge=1, le=2048)
+    #: XPRISK_REPO_SCAN_MAX_FILES: most files an extracted repository may contain.
+    xprisk_repo_scan_max_files: int = Field(default=20_000, ge=1, le=1_000_000)
+    #: XPRISK_REPO_SCAN_DOWNLOAD_TIMEOUT: seconds for each GitHub request and the download.
+    xprisk_repo_scan_download_timeout: float = Field(default=120.0, gt=0, le=3600)
+    #: XPRISK_REPO_SCAN_SCANNER_TIMEOUT: seconds each scanner may run.
+    xprisk_repo_scan_scanner_timeout: float = Field(default=300.0, gt=0, le=3600)
+    #: XPRISK_REPO_SCAN_MAX_CONCURRENT: repository scans allowed at once (others get 429).
+    xprisk_repo_scan_max_concurrent: int = Field(default=1, ge=1, le=16)
+    #: XPRISK_REPO_SCAN_WORK_DIR: parent of the per-scan temporary directories.
+    #: Unset: the system temporary directory (on Windows, reports/repo-scans when
+    #: that is on a different drive from the working directory; see the service).
+    xprisk_repo_scan_work_dir: str | None = None
+    #: XPRISK_REPO_SCAN_CHECKOV_FRAMEWORKS: Checkov --framework value for repositories.
+    xprisk_repo_scan_checkov_frameworks: str = Field(
+        default="terraform,cloudformation,kubernetes,helm,dockerfile,github_actions,arm,bicep,serverless"
+    )
 
     @field_validator("xprisk_api_tokens_file", mode="before")
     @classmethod

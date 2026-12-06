@@ -10,6 +10,8 @@
 | [`historical-analytics.md`](historical-analytics.md) | 17 | Finding lifecycle (NEW, PERSISTENT, RESOLVED, RECURRING, UNKNOWN), comparison compatibility rules, storage, endpoints and limitations. |
 | [`calibration-methodology.md`](calibration-methodology.md) | 19 | How the model's constants must be calibrated against labelled outcomes (data, analysis plan, threats to validity), and the research limitations that apply until then. Protocol only: no study has been run. |
 | [`security.md`](security.md) | 13-16 | The security controls end to end (API authentication, provenance, fail-closed coverage, CI supply chain, secrets, the demo image) and the known gaps. |
+| [`real-scanner-verification.md`](real-scanner-verification.md) | 4-17 | Real Gitleaks 8.30.1 and Checkov 3.4.14 runs on Windows (clean and insecure scenarios) through the adapters, normalizer, risk engine, API, persistence, analytics and dashboard; Trivy blocked by Windows Application Control. |
+| [`deployment.md`](deployment.md) | 21 | Production deployment: the backend Docker image with Gitleaks, Trivy and Checkov on Render, Streamlit Community Cloud secrets (`XPRISK_API_URL`), and how to verify that scans run on the deployed backend. |
 | [`performance.md`](performance.md) | 20 | Measured time of each pipeline stage, scaling with finding count, end-to-end `POST /risk/evaluate` and read endpoints on SQLite and PostgreSQL, with the method and its limits. |
 
 ## Validation status (2026-12-04, after Phase 17)
@@ -43,6 +45,8 @@ Changes in this review:
 
 Not verified here: GitHub Actions (including the PostgreSQL job) has not run
 this work; live scanners other than through recorded fixtures were not run.
+Live Gitleaks and Checkov runs were verified later the same day; see
+[`real-scanner-verification.md`](real-scanner-verification.md) (Trivy still unverified).
 
 ## Reporting artifacts
 

@@ -1,5 +1,9 @@
 """New Assessment: submit scanner reports to POST /risk/evaluate.
 
+A fourth, separate mode scans a public GitHub repository by URL through
+POST /scan/repository: the backend downloads the repository and runs the real
+scanners; nothing is scanned in the browser.
+
 The server runs no scanner and reads no file; it scores the reports sent here
 and stores the result. Presets are always sent as FIXTURE data. Uploaded
 reports must be declared REAL or FIXTURE, with no default, and a report
@@ -10,7 +14,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from dashboard.api_client import ApiError, XPRiskClient
+from dashboard.api_client import ApiError, ApiUnavailable, XPRiskClient
 from dashboard.components.ui import badge, card, decision_badge, decision_line, header, provenance_banner, show_api_error
 from dashboard.service import (
     FAILURE_STATUSES, FIXTURE_PRESETS, SCANNERS, ReportError, build_preset_request, build_upload_request,
@@ -23,6 +27,8 @@ RESULT_KEY = "last_assessment"
 PRESET_MODE = "Recorded fixture preset"
 UPLOAD_MODE = "Upload scanner reports"
 GITHUB_MODE = "Run GitHub Actions Assessment"
+REPO_MODE = "Scan GitHub repository URL"
+REPO_SCANNERS = ("gitleaks", "trivy", "checkov")
 ORIGIN_LABELS = {
     "REAL": "REAL - output of an actual scanner run against this deployment",
     "FIXTURE": "FIXTURE - recorded, sample or test data",
@@ -34,15 +40,17 @@ def render(client: XPRiskClient) -> None:
     st.caption("Fixture and upload modes use the API's scanner parsers, risk engine and coverage policy. "
                "GitHub Actions mode runs the configured workflow and imports its verified reports.")
 
-    mode = st.radio("Evidence source", [PRESET_MODE, UPLOAD_MODE, GITHUB_MODE], horizontal=True, key="a_mode")
+    mode = st.radio("Evidence source", [PRESET_MODE, UPLOAD_MODE, GITHUB_MODE, REPO_MODE], horizontal=True,
+                    key="a_mode")
     with st.form("assessment"):
         c1, c2, c3 = st.columns(3)
         environment = c1.selectbox("Environment", ENVIRONMENTS, index=2, key="a_env")
         exposure = c2.selectbox("Exposure", EXPOSURES, index=1, key="a_exp")
         change_status = c3.selectbox("Change status", CHANGE_STATUSES, key="a_change")
-        i1, i2 = st.columns(2)
-        branch = i1.text_input("Branch (optional)", max_chars=255, key="a_branch")
-        commit_id = i2.text_input("Commit (optional)", max_chars=255, key="a_commit")
+        if mode != REPO_MODE:
+            i1, i2 = st.columns(2)
+            branch = i1.text_input("Branch (optional)", max_chars=255, key="a_branch")
+            commit_id = i2.text_input("Commit (optional)", max_chars=255, key="a_commit")
 
         if mode == PRESET_MODE:
             preset = st.selectbox("Preset", list(FIXTURE_PRESETS), key="a_preset")
@@ -60,7 +68,7 @@ def render(client: XPRiskClient) -> None:
             failed = f1.multiselect("Scanners that ran but did not complete (count against coverage)",
                                     SCANNERS, key="a_failed")
             failure_status = f2.selectbox("Failure status", FAILURE_STATUSES, key="a_failure_status")
-        else:
+        elif mode == GITHUB_MODE:
             scenario = st.selectbox(
                 "GitHub Actions scenario",
                 ["clean", "insecure", "app"],
@@ -71,8 +79,19 @@ def render(client: XPRiskClient) -> None:
                 "The backend dispatches the fixed repository workflow. GitHub credentials stay on the backend; "
                 "scanner reports are imported only after the run and artifacts are verified."
             )
+        else:
+            repo_url = st.text_input("Public GitHub repository URL", max_chars=300,
+                                     placeholder="https://github.com/owner/repository", key="a_repo_url")
+            r1, r2 = st.columns([1, 2])
+            repo_ref = r1.text_input("Branch, tag or commit (optional)", max_chars=255,
+                                     placeholder="default branch", key="a_repo_ref")
+            repo_scanners = r2.multiselect("Scanners", REPO_SCANNERS, default=list(REPO_SCANNERS),
+                                           key="a_repo_scanners")
+            st.info("The backend downloads the repository into temporary storage, runs Gitleaks, Trivy and "
+                    "Checkov against it, then deletes it. Nothing from the repository is executed. Results are "
+                    "labelled REAL only for scanners that actually ran and completed.")
 
-        submitted = st.form_submit_button("Run assessment", type="primary")
+        submitted = st.form_submit_button("Start Scan" if mode == REPO_MODE else "Run assessment", type="primary")
 
     if submitted:
         try:
@@ -86,7 +105,7 @@ def render(client: XPRiskClient) -> None:
                     change_status=change_status, failed={s: failure_status for s in failed},
                     branch=branch, commit_id=commit_id, targets={s: f.name for s, f in files.items() if f is not None},
                 )
-            else:
+            elif mode == GITHUB_MODE:
                 body = {
                     "scenario": scenario,
                     "environment": environment,
@@ -94,6 +113,17 @@ def render(client: XPRiskClient) -> None:
                     "change_status": change_status,
                     "branch": branch,
                     "commit_id": commit_id or None,
+                }
+            else:
+                if not repo_url.strip():
+                    raise ReportError("Enter a GitHub repository URL.")
+                if not repo_scanners:
+                    raise ReportError("Select at least one scanner.")
+                body = {
+                    "repository_url": repo_url.strip(),
+                    "ref": repo_ref.strip() or None,
+                    "context": {"environment": environment, "exposure": exposure, "change_status": change_status},
+                    **{s: s in repo_scanners for s in REPO_SCANNERS},
                 }
         except ReportError as exc:
             st.error(str(exc))
@@ -104,11 +134,19 @@ def render(client: XPRiskClient) -> None:
                     job = client.start_github_assessment(body)
                 st.session_state["github_assessment_job"] = job
                 st.session_state.pop(RESULT_KEY, None)
+            elif mode == REPO_MODE:
+                with st.spinner("Downloading the repository and running the scanners - this can take minutes…"):
+                    st.session_state[RESULT_KEY] = client.scan_repository(body)
             else:
                 with st.spinner("Scoring and storing the assessment…"):
                     st.session_state[RESULT_KEY] = client.evaluate(body)
         except ApiError as exc:
-            show_api_error(exc, base_url=client.base_url, what="the assessment")
+            if mode == REPO_MODE and not isinstance(exc, ApiUnavailable) and exc.status_code != 401:
+                # 403/404/413/429/502/503 here describe the repository or GitHub,
+                # not the dashboard's token or the database, so show the API's reason.
+                st.error(f"Repository scan failed: {exc.detail}")
+            else:
+                show_api_error(exc, base_url=client.base_url, what="the assessment")
             return
 
     if mode == GITHUB_MODE:
@@ -171,6 +209,10 @@ def _github_status_fragment(client: XPRiskClient, job_id: int) -> None:
 def render_result(result: dict) -> None:
     st.divider()
     st.markdown(f"### Assessment #{result['deployment_id']} stored")
+    repo = result.get("repository")
+    if repo:
+        st.caption(f"Repository: [{repo.get('full_name')}]({repo.get('url')}) · ref `{repo.get('ref')}` · "
+                   f"commit `{(repo.get('commit_sha') or '')[:12]}` · {repo.get('file_count', 0)} files scanned")
     provenance_banner(provenance(result.get("data_origins"), source=result.get("source")))
     st.markdown(decision_line(result.get("score_decision"), result.get("decision")), unsafe_allow_html=True)
     st.write("")

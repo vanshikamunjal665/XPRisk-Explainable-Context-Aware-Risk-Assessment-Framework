@@ -194,6 +194,7 @@ def test_health_still_answers_when_the_database_fails(broken_url):
 EXPECTED = {
     "/health": {"get"},
     "/scan": {"post"},
+    "/scan/repository": {"post"},
     "/deployments": {"get"},
     "/deployments/{deployment_id}": {"get"},
     "/deployments/{deployment_id}/findings": {"get"},
