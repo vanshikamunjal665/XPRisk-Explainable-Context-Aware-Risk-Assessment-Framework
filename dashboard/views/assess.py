@@ -85,7 +85,7 @@ def render(client: XPRiskClient) -> None:
             r1, r2 = st.columns([1, 2])
             repo_ref = r1.text_input("Branch, tag or commit (optional)", max_chars=255,
                                      placeholder="default branch", key="a_repo_ref")
-            repo_scanners = r2.multiselect("Scanners", REPO_SCANNERS, default=list(REPO_SCANNERS),
+            repo_scanners = r2.multiselect("Our Scanners", REPO_SCANNERS, default=list(REPO_SCANNERS),
                                            key="a_repo_scanners")
             st.info("The backend downloads the repository into temporary storage, runs Gitleaks, Trivy and "
                     "Checkov against it, then deletes it. Nothing from the repository is executed. Results are "
