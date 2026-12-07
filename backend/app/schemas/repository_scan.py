@@ -1,17 +1,21 @@
-"""Request and response schemas for the GitHub Actions repository scan."""
+"""Request and response schemas for ``POST /scan/repository``.
+
+The response is the ordinary :class:`ScanResponse` (the same assessment every
+other route returns) plus a ``repository`` block describing exactly which
+commit was downloaded and scanned.
+"""
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from backend.app.schemas.scan import ScanContext
-from backend.app.schemas.github_assessments import GitHubAssessmentResponse
+from backend.app.schemas.scan import ScanContext, ScanResponse
 
 
 class RepositoryScanRequest(BaseModel):
-    """Dispatch a scan of the configured repository through GitHub Actions."""
+    """Body of ``POST /scan/repository``. All three scanners default to on."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -23,8 +27,6 @@ class RepositoryScanRequest(BaseModel):
     gitleaks: bool = True
     trivy: bool = True
     checkov: bool = True
-    sonarqube: bool = False
-    request_id: str | None = Field(None, min_length=16, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
 
     @model_validator(mode="after")
     def _at_least_one_scanner(self) -> RepositoryScanRequest:
@@ -32,16 +34,22 @@ class RepositoryScanRequest(BaseModel):
             raise ValueError("select at least one scanner")
         return self
 
-    def selected_scanners(self) -> tuple[str, ...]:
-        return tuple(
-            name for name, selected in (
-                ("gitleaks", self.gitleaks),
-                ("trivy", self.trivy),
-                ("checkov", self.checkov),
-                ("sonarqube", self.sonarqube),
-            ) if selected
+    def to_service_request(self) -> Any:
+        from backend.app.services.repository_scan_service import RepositoryScanRequest as ServiceRequest
+
+        return ServiceRequest(
+            repository_url=self.repository_url,
+            ref=self.ref,
+            environment=self.context.environment,
+            exposure=self.context.exposure,
+            change_status=self.context.change_status,
+            gitleaks=self.gitleaks,
+            trivy=self.trivy,
+            checkov=self.checkov,
         )
 
 
-class RepositoryScanResponse(GitHubAssessmentResponse):
-    """The durable GitHub Actions job returned by repository scanning."""
+class RepositoryScanResponse(ScanResponse):
+    """One complete assessment, plus the repository commit it describes."""
+
+    repository: dict[str, Any] = Field(default_factory=dict)
